@@ -9,3 +9,9 @@ dist/
 photos/
 tools/sprites/.cache/
 sprite_work/
+# Android build output and generated (photo-derived) assets
+android/build/
+android/assets/
+android/res-gen/
+*.apk
+*.jks
