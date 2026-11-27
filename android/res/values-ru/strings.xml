@@ -19,8 +19,8 @@
     <string name="focus_start_short">Фокус</string>
     <string name="focus_start">Фокус на %1$d мин</string>
     <string name="focus_stop">Остановить фокус</string>
-    <string name="notif_here">Андрей на экране. Нажмите на него, чтобы поговорить.</string>
-    <string name="notif_hidden">Андрей спрятался.</string>
+    <string name="notif_here">Андрей на экране. Нажмите на Андрея, чтобы поговорить.</string>
+    <string name="notif_hidden">Андрея сейчас не видно.</string>
     <string name="notif_focus">Время фокуса</string>
     <string name="notif_break">Перерыв</string>
     <string name="show">Показать</string>
@@ -30,7 +30,7 @@
     <string name="stage_hint">Нажмите на Андрея, чтобы поговорить · двойное нажатие: «дай пять» · Андрея и мяч можно таскать</string>
     <string name="overlay_on">Выпустить Андрея на экран</string>
     <string name="overlay_off">Убрать Андрея с экрана</string>
-    <string name="stats_today">Сегодня: %1$d мин фокуса · %2$d сессий · %3$d раз отогнал отвлечения</string>
+    <string name="stats_today">Сегодня: %1$d мин фокуса · %2$d сессий · отвлечений отогнано: %3$d</string>
     <string name="need_overlay">Чтобы гулять поверх приложений, Андрею нужно разрешение «Поверх других приложений».</string>
     <string name="allow">Разрешить</string>
     <string name="need_ai">Настройте ИИ, чтобы Андрей мог отвечать.</string>
@@ -53,10 +53,10 @@
     <string name="s_medium">Средний</string>
     <string name="s_large">Большой</string>
     <string name="s_nap">Засыпать после стольких минут тишины</string>
-    <string name="s_show_actions">Показывать, что он делает (нажимает перед открытием)</string>
+    <string name="s_show_actions">Показывать действия Андрея (нажатие перед открытием)</string>
     <string name="s_ball">Мяч на экране</string>
     <string name="s_hide_fullscreen">Прятаться во время видео и игр на весь экран</string>
-    <string name="s_pronouns">Андрей говорит о себе как</string>
+    <string name="s_pronouns">Местоимения Андрея</string>
     <string name="s_not_set">не задано</string>
     <string name="s_focus">Таймер фокуса</string>
     <string name="s_focus_minutes">Минут фокуса</string>

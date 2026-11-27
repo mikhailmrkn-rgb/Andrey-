@@ -18,19 +18,19 @@ The Windows desktop version is next, once the poses are approved.
 ### Install
 
 1. Copy `Andrey-1.0.0.apk` to your phone and open it. Android will ask you to allow installing apps from that source. Say yes for this one file.
-2. Open **Andrey**. You'll see him on a little stage: tap him to chat, double-tap for a high five, drag him around, flick the ball.
-3. Tap **Put Andrey on my screen** and allow **Display over other apps**. Now he lives on top of everything.
+2. Open **Andrey**. You'll see Andrey on a little stage: tap to chat, double-tap for a high five, drag Andrey around, flick the ball.
+3. Tap **Put Andrey on my screen** and allow **Display over other apps**. Now Andrey lives on top of everything.
 4. In **Settings**, set up the AI (below). For the focus timer, also allow **Usage access**.
 
 Works on Android 8.0 and newer.
 
 ### What Andrey does
 
-- Walks and runs along the bottom of the screen, sits on the edge with his legs dangling, peeks up from below, and naps when you leave him alone for a few minutes.
-- Drag him anywhere and let go: he falls, bounces a little and lands. Double-tap for a high five. Long-press for a menu.
+- Walks and runs along the bottom of the screen, sits on the edge with legs dangling, peeks up from below, and naps when left alone for a few minutes.
+- Drag Andrey anywhere and let go: down they fall, with a little bounce on landing. Double-tap for a high five. Long-press for a menu.
 - **Ball:** a ball sits in the corner. Throw it: it bounces off the edges, and Andrey runs after it, catches it and brings it back.
-- **Chat:** tap him. A chat box opens at the bottom and Andrey hops up onto it. Answers stream in, in whatever language you write in.
-- **Focus timer:** a little clock counts down while Andrey naps next to it. If YouTube, Instagram, TikTok, Reddit and so on come to the front, he walks over with his arms crossed and pushes you back to the home screen. You can edit the list, or set him to just tell you off. When the time is up, a chime plays and a break starts. Today's numbers are on the home screen.
+- **Chat:** tap Andrey. A chat box opens at the bottom and Andrey hops up onto it. Answers stream in, in whatever language you write in.
+- **Focus timer:** a little clock counts down while Andrey naps next to it. If YouTube, Instagram, TikTok, Reddit and so on come to the front, Andrey walks over with arms crossed and pushes you back to the home screen. You can edit the list, or have Andrey just tell you off. When the time is up, a chime plays and a break starts. Today's numbers are on the home screen.
 - Hides during full-screen videos and games.
 
 ### The AI
@@ -42,7 +42,7 @@ Pick one in Settings:
 
 Things Andrey can do for you: open apps and websites, search the web, check the weather, do exact maths, set timers, alarms and reminders, run the focus timer, keep notes, use the clipboard, and control music and volume. He can also make Word (.docx), Excel (.xlsx, with real formulas), PowerPoint (.pptx, 16:9 with speaker notes), PDF, txt, md, csv, html and json files. They are saved in **Documents/Andrey Files** and appear in the chat as links.
 
-Attach files with 📎, by sharing to Andrey from another app, by dragging them in, or by pasting a copied picture. He reads Word, Excel, PowerPoint, PDF, text and code files, and pictures. Send a photo of maths questions and he'll answer each one. When he edits a file, the result is saved as "name (edited)" and your original is left alone, unless you ask him to change it. Even then he asks first and keeps a backup.
+Attach files with 📎, by sharing to Andrey from another app, by dragging them in, or by pasting a copied picture. Andrey reads Word, Excel, PowerPoint, PDF, text and code files, and pictures. Send a photo of maths questions and Andrey answers each one. When Andrey edits a file, the result is saved as "name (edited)" and your original is left alone, unless you ask for the original to be changed. Even then Andrey asks first and keeps a backup.
 
 ### Build it yourself
 

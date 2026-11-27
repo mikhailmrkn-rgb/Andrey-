@@ -19,7 +19,7 @@
     <string name="focus_start_short">Focus</string>
     <string name="focus_start">Focus for %1$d minutes</string>
     <string name="focus_stop">Stop focus</string>
-    <string name="notif_here">Andrey is on your screen. Tap him to chat.</string>
+    <string name="notif_here">Andrey is on your screen. Tap Andrey to chat.</string>
     <string name="notif_hidden">Andrey is hiding.</string>
     <string name="notif_focus">Focus time</string>
     <string name="notif_break">Break time</string>
@@ -27,7 +27,7 @@
     <string name="hide">Hide Andrey</string>
     <string name="throw_ball">Play ball</string>
     <string name="wave">Wave</string>
-    <string name="stage_hint">Tap Andrey to chat · double-tap for a high five · drag him or the ball around</string>
+    <string name="stage_hint">Tap Andrey to chat · double-tap for a high five · drag Andrey or the ball around</string>
     <string name="overlay_on">Put Andrey on my screen</string>
     <string name="overlay_off">Take Andrey off the screen</string>
     <string name="stats_today">Today: %1$d focus minutes · %2$d sessions · %3$d distractions pushed away</string>
@@ -53,10 +53,10 @@
     <string name="s_medium">Medium</string>
     <string name="s_large">Large</string>
     <string name="s_nap">Nap after this many quiet minutes</string>
-    <string name="s_show_actions">Show me what he’s doing (he taps before opening things)</string>
+    <string name="s_show_actions">Show what Andrey is doing (a tap before opening things)</string>
     <string name="s_ball">Ball on the screen</string>
     <string name="s_hide_fullscreen">Hide during full-screen videos and games</string>
-    <string name="s_pronouns">Andrey talks about himself as</string>
+    <string name="s_pronouns">Pronouns Andrey uses</string>
     <string name="s_not_set">not set</string>
     <string name="s_focus">Focus timer</string>
     <string name="s_focus_minutes">Focus minutes</string>

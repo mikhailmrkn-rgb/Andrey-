@@ -5,7 +5,7 @@ import java.util.List;
 import java.util.Random;
 
 /**
- * What Andrey is doing and how he moves. Plain Java so it runs (and is tested) without a screen.
+ * What Andrey is doing and how Andrey moves. Plain Java so it runs (and is tested) without a screen.
  * Positions are the feet ("anchor") in screen pixels; y grows downwards.
  */
 public final class Brain {
