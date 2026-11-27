@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.venv/
+build/
+dist/
+*.spec.bak
+.pytest_cache/
+# Source photos and model caches never go into the repo
+photos/
+tools/sprites/.cache/
+sprite_work/

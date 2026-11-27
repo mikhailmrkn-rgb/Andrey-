@@ -1,0 +1,6 @@
+# Only needed to (re)make the character's sprites, not to run the app.
+numpy>=1.26
+opencv-python-headless>=4.9
+onnxruntime>=1.17
+mediapipe>=0.10.14
+pillow>=10.1
