@@ -50,7 +50,7 @@ public final class ChatActivity extends Activity implements ChatSession.Listener
     private static final int PICK = 7, PICK_FOR_TOOL = 8;
 
     private ChatSession session;
-    private LinearLayout panel, list, chips;
+    private LinearLayout panel, list, chips, keyBanner;
     private HorizontalScrollView chipScroll;
     private ScrollView scroll;
     private EditText input;
@@ -159,6 +159,32 @@ public final class ChatActivity extends Activity implements ChatSession.Listener
         }));
         panel.addView(head);
 
+        // "paste your API key" banner, shown until a key is saved
+        keyBanner = new LinearLayout(c);
+        keyBanner.setOrientation(LinearLayout.VERTICAL);
+        keyBanner.setBackground(Ui.round(Ui.alpha(Ui.accent(c), 0.12f), Ui.dp(c, 14)));
+        keyBanner.setPadding(Ui.dp(c, 12), Ui.dp(c, 10), Ui.dp(c, 12), Ui.dp(c, 10));
+        keyBanner.addView(Ui.label(c, getString(R.string.need_key_chat), 14, Ui.text(c), false));
+        LinearLayout kb = new LinearLayout(c);
+        kb.setPadding(0, Ui.dp(c, 8), 0, 0);
+        kb.addView(Ui.button(c, getString(R.string.paste_key), Ui.accent(c), 0xFFFFFFFF, new View.OnClickListener() {
+            public void onClick(View v) {
+                KeySetup.pasteFromClipboard(ChatActivity.this, keyChanged);
+            }
+        }));
+        TextView gk = Ui.button(c, getString(R.string.get_key), Ui.botBubble(c), Ui.text(c), new View.OnClickListener() {
+            public void onClick(View v) {
+                KeySetup.openConsole(ChatActivity.this);
+            }
+        });
+        LinearLayout.LayoutParams gkl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gkl.leftMargin = Ui.dp(c, 10);
+        kb.addView(gk, gkl);
+        keyBanner.addView(kb);
+        LinearLayout.LayoutParams kbl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        kbl.topMargin = Ui.dp(c, 8);
+        panel.addView(keyBanner, kbl);
+
         // messages
         final int maxH = (int) (getResources().getDisplayMetrics().heightPixels * 0.5f);
         scroll = new ScrollView(c) {
@@ -223,10 +249,17 @@ public final class ChatActivity extends Activity implements ChatSession.Listener
         return t;
     }
 
+    private final KeySetup.Done keyChanged = new KeySetup.Done() {
+        public void done() {
+            keyBanner.setVisibility(KeySetup.needed(ChatActivity.this) ? View.VISIBLE : View.GONE);
+        }
+    };
+
     @Override
     protected void onResume() {
         super.onResume();
         visible = true;
+        keyChanged.done();
         session.listeners.add(this);
         session.tools.ui = this;
         Prefs p = App.prefs(this);
@@ -346,6 +379,11 @@ public final class ChatActivity extends Activity implements ChatSession.Listener
     private void submit() {
         String text = input.getText().toString().trim();
         if (text.isEmpty() && pending.isEmpty()) return;
+        // an API key typed or pasted into the chat is saved, never sent to the AI
+        if (KeySetup.saveIfKey(this, text, keyChanged)) {
+            input.setText("");
+            return;
+        }
         List<Attachment> atts = new ArrayList<>(pending);
         pending.clear();
         refreshChips();
@@ -462,6 +500,7 @@ public final class ChatActivity extends Activity implements ChatSession.Listener
         @Override
         public boolean onTextContextMenuItem(int id) {
             if (id == android.R.id.paste || id == android.R.id.pasteAsPlainText) {
+                if (KeySetup.saveIfKey(ChatActivity.this, KeySetup.clipboardText(ChatActivity.this), keyChanged)) return true;
                 ClipboardManager cm = getSystemService(ClipboardManager.class);
                 ClipData cd = cm.getPrimaryClip();
                 if (cd != null) {

@@ -78,9 +78,25 @@ public class SmokeTest {
     }
 
     @Test
+    public void pastedKeyIsNeverSentToTheAi() throws Exception {
+        ChatActivity c = Robolectric.setupActivity(ChatActivity.class);
+        ChatSession.get(c).reset();
+        View root = c.getWindow().getDecorView();
+        assertNotNull("the paste-your-key banner shows", find(root, "Paste API key"));
+        EditText input = null;
+        for (TextView t : texts(root, new ArrayList<TextView>())) if (t instanceof EditText) input = (EditText) t;
+        input.setText("sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcd");
+        find(root, "➤").performClick();
+        ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS);
+        assertTrue("no message was sent", ChatSession.get(c).msgs.isEmpty());
+        assertEquals("", input.getText().toString());
+    }
+
+    @Test
     public void settingsOpen() {
         SettingsActivity s = Robolectric.setupActivity(SettingsActivity.class);
         assertNotNull(find(s.getWindow().getDecorView(), "Distracting apps"));
+        assertNotNull(find(s.getWindow().getDecorView(), "Paste API key"));
     }
 
     @Test

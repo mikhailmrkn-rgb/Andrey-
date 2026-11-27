@@ -74,4 +74,19 @@
     <string name="s_about">О приложении</string>
     <string name="about_text">Андрей сделан из фотографий с помощью tools/sprites из проекта. Используйте только фото человека, который согласился стать персонажем. Переписка уходит только в выбранный вами ИИ. Файлы сохраняются в Documents/Andrey Files.</string>
     <string name="reminder_title">Андрей напоминает</string>
+    <string name="paste_key">📋 Вставить ключ API</string>
+    <string name="get_key">Получить ключ ↗</string>
+    <string name="need_key">Чтобы поговорить, скопируйте ключ Claude API (начинается с sk-ant-) и нажмите «Вставить».</string>
+    <string name="need_key_chat">Скопируйте ключ Claude API (начинается с sk-ant-) и нажмите «Вставить». Можно просто вставить его в поле сообщения.</string>
+    <string name="no_key_in_clipboard">В буфере обмена нет ключа. Сначала скопируйте ключ: он начинается с sk-ant-</string>
+    <string name="not_a_key">Это не похоже на ключ Claude API (он начинается с sk-ant-).</string>
+    <string name="key_saved_checking">Ключ сохранён. Проверяю…</string>
+    <string name="key_works">Ключ работает ✓ Можно общаться.</string>
+    <string name="key_bad">Claude не принял этот ключ. Проверьте, что он скопирован целиком, или создайте новый.</string>
+    <string name="key_unchecked">Ключ сохранён. Проверить сейчас не получилось (нет интернета?).</string>
+    <string name="key_status_none">⬜ Ключа API пока нет</string>
+    <string name="key_status_ok">✅ Ключ сохранён и работает (%1$s)</string>
+    <string name="key_status_bad">⚠️ Claude не принял ключ (%1$s). Вставьте новый.</string>
+    <string name="key_status_saved">✅ Ключ сохранён (%1$s)</string>
+    <string name="s_key_type">…или введите ключ здесь</string>
 </resources>

@@ -74,4 +74,19 @@
     <string name="s_about">About</string>
     <string name="about_text">Andrey is made from photos with tools/sprites in the project. Only use photos of someone who has agreed to become a desktop character. Your chats go only to the AI you choose above. Files Andrey makes are saved in Documents/Andrey Files.</string>
     <string name="reminder_title">Andrey reminds you</string>
+    <string name="paste_key">📋 Paste API key</string>
+    <string name="get_key">Get a key ↗</string>
+    <string name="need_key">To chat, copy your Claude API key (it starts with sk-ant-) and tap Paste.</string>
+    <string name="need_key_chat">Copy your Claude API key (it starts with sk-ant-), then tap Paste. You can also just paste it into the message box.</string>
+    <string name="no_key_in_clipboard">No API key on the clipboard. Copy your key first: it starts with sk-ant-</string>
+    <string name="not_a_key">That doesn’t look like a Claude API key (they start with sk-ant-).</string>
+    <string name="key_saved_checking">Key saved. Checking it…</string>
+    <string name="key_works">Your key works ✓ You can chat now.</string>
+    <string name="key_bad">Claude rejected that key. Check you copied all of it, or make a new one.</string>
+    <string name="key_unchecked">Key saved. Couldn’t check it just now (no internet?).</string>
+    <string name="key_status_none">⬜ No API key yet</string>
+    <string name="key_status_ok">✅ Key saved and working (%1$s)</string>
+    <string name="key_status_bad">⚠️ Key rejected by Claude (%1$s). Paste a new one.</string>
+    <string name="key_status_saved">✅ Key saved (%1$s)</string>
+    <string name="s_key_type">…or type the key here</string>
 </resources>

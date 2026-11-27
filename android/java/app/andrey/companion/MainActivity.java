@@ -147,7 +147,17 @@ public final class MainActivity extends Activity {
             });
         }
         Prefs p = App.prefs(this);
-        if (p.provider().equals("claude") && !Secret.hasApiKey(this) || p.provider().equals("server") && p.serverUrl().isEmpty()) {
+        if (KeySetup.needed(this)) {
+            note(getString(R.string.need_key), getString(R.string.paste_key), new View.OnClickListener() {
+                public void onClick(View v) {
+                    KeySetup.pasteFromClipboard(MainActivity.this, new KeySetup.Done() {
+                        public void done() {
+                            refresh();
+                        }
+                    });
+                }
+            });
+        } else if (p.provider().equals("server") && p.serverUrl().isEmpty()) {
             note(getString(R.string.need_ai), getString(R.string.set_up), new View.OnClickListener() {
                 public void onClick(View v) {
                     startActivity(new Intent(MainActivity.this, SettingsActivity.class));

@@ -50,6 +50,19 @@ public class CoreTest {
         }
     }
 
+    // ------------------------------------------------------------------ API keys
+    @Test
+    public void findsPastedKeys() {
+        String k = "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcdEFGH";
+        assertEquals(k, Keys.find(k));
+        assertEquals(k, Keys.find("  \"" + k + "\"\n"));
+        assertEquals(k, Keys.find("my key is " + k + " thanks"));
+        assertEquals(k, Keys.find(k.substring(0, 30) + "\n" + k.substring(30)));
+        assertEquals(null, Keys.find("what's the weather in Leeds?"));
+        assertEquals(null, Keys.find("sk-ant-short"));
+        assertEquals("sk-ant-…EFGH", Keys.mask(k));
+    }
+
     // ------------------------------------------------------------------ physics
     private static World world() {
         return new World(1080, 2340, 2200, 300);

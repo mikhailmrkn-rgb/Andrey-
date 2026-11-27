@@ -73,17 +73,34 @@ public final class SettingsActivity extends Activity {
         });
         col.addView(g);
         if (p.provider().equals("claude")) {
-            help(getString(R.string.s_key_help));
-            final EditText key = field(Secret.hasApiKey(this) ? getString(R.string.s_key_saved) : "sk-ant-…", "", true);
-            col.addView(key);
-            TextView save = Ui.button(this, getString(R.string.s_key_save), Ui.accent(this), 0xFFFFFFFF, new View.OnClickListener() {
+            label(KeySetup.status(this));
+            final KeySetup.Done rebuild = new KeySetup.Done() {
+                public void done() {
+                    build();
+                }
+            };
+            LinearLayout keyRow = new LinearLayout(this);
+            keyRow.addView(Ui.button(this, getString(R.string.paste_key), Ui.accent(this), 0xFFFFFFFF, new View.OnClickListener() {
                 public void onClick(View v) {
-                    try {
-                        Secret.saveApiKey(SettingsActivity.this, key.getText().toString());
-                        Toast.makeText(SettingsActivity.this, R.string.s_key_done, Toast.LENGTH_SHORT).show();
-                        build();
-                    } catch (Exception e) {
-                        Toast.makeText(SettingsActivity.this, e.getMessage(), Toast.LENGTH_LONG).show();
+                    KeySetup.pasteFromClipboard(SettingsActivity.this, rebuild);
+                }
+            }));
+            TextView getKey = Ui.button(this, getString(R.string.get_key), Ui.botBubble(this), Ui.text(this), new View.OnClickListener() {
+                public void onClick(View v) {
+                    KeySetup.openConsole(SettingsActivity.this);
+                }
+            });
+            LinearLayout.LayoutParams gk = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            gk.leftMargin = Ui.dp(this, 10);
+            keyRow.addView(getKey, gk);
+            col.addView(keyRow, wrap());
+            help(getString(R.string.s_key_help));
+            final EditText key = field(getString(R.string.s_key_type), "", true);
+            col.addView(key);
+            TextView save = Ui.button(this, getString(R.string.s_key_save), Ui.botBubble(this), Ui.text(this), new View.OnClickListener() {
+                public void onClick(View v) {
+                    if (!KeySetup.saveIfKey(SettingsActivity.this, key.getText().toString(), rebuild)) {
+                        Toast.makeText(SettingsActivity.this, R.string.not_a_key, Toast.LENGTH_LONG).show();
                     }
                 }
             });
