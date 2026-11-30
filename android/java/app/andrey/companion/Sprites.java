@@ -107,6 +107,40 @@ final class Sprites {
         }
     }
 
+    /** Poses that share one window size (switching between them never resizes Andrey's window). */
+    static String family(String pose) {
+        if (pose == null) return "stand";
+        switch (pose) {
+            case "sit": case "doze": return "sit";
+            case "nap": return "nap";
+            case "peek": return "peek";
+            default: return "stand";
+        }
+    }
+
+    private final Map<String, float[]> extents = new HashMap<>();
+
+    /** How far a pose family reaches from the feet: {left, right, up, down} in sprite pixels (either way round when flipped). */
+    float[] extents(String fam) {
+        float[] e = extents.get(fam);
+        if (e != null) return e;
+        e = new float[4];
+        for (Map.Entry<String, Pose> en : poses.entrySet()) {
+            if (!family(en.getKey()).equals(fam) || en.getKey().equals("hand_press")) continue;
+            Pose p = en.getValue();
+            for (int i = 0; i < p.frames.length; i++) {
+                float ax = p.anchors[i][0], ay = p.anchors[i][1];
+                float w = p.frames[i].getWidth(), h = p.frames[i].getHeight();
+                e[0] = Math.max(e[0], Math.max(ax, w - ax));
+                e[1] = e[0];
+                e[2] = Math.max(e[2], ay);
+                e[3] = Math.max(e[3], h - ay);
+            }
+        }
+        extents.put(fam, e);
+        return e;
+    }
+
     Pose pose(String name) {
         Pose p = poses.get(name);
         return p != null ? p : poses.get("idle");

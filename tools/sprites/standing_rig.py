@@ -25,8 +25,11 @@ def skin_mask(rgb_u8: np.ndarray) -> np.ndarray:
     return m.astype(np.float32)
 
 
-def texture_fill(img: np.ndarray, region: np.ndarray, sample_rect) -> np.ndarray:
-    """Fill ``region`` with fabric texture from ``sample_rect`` blended in with Poisson cloning."""
+def texture_fill(img: np.ndarray, region: np.ndarray, sample_rect, noise: bool = False) -> np.ndarray:
+    """Fill ``region`` with fabric texture from ``sample_rect`` blended in with Poisson cloning.
+
+    noise=True makes an even fabric grain with the sample's colour and graininess instead of
+    tiling the sample (tiling busy areas such as straps or mesh makes visible patterns)."""
     sel = region > 0.5
     if not sel.any():
         return img
@@ -41,10 +44,19 @@ def texture_fill(img: np.ndarray, region: np.ndarray, sample_rect) -> np.ndarray
     rgb = cv2.inpaint(rgb, (~known).astype(np.uint8) * 255, 5, cv2.INPAINT_TELEA)
     sx0, sy0, sx1, sy1 = [v + PAD for v in sample_rect]
     patch = (unpremult(img[sy0:sy1, sx0:sx1])[..., :3] * 255).astype(np.uint8)
-    tile = np.concatenate([patch, patch[::-1]], 0)
-    tile = np.concatenate([tile, tile[:, ::-1]], 1)
-    reps = (int(np.ceil((y1 - y0) / tile.shape[0])) + 1, int(np.ceil((x1 - x0) / tile.shape[1])) + 1, 1)
-    tex = np.tile(tile, reps)[: y1 - y0, : x1 - x0]
+    if noise:
+        px = patch.reshape(-1, 3).astype(np.float32)
+        med = np.median(px, 0)
+        mad = np.median(np.abs(px - med), 0) * 1.4826
+        rng = np.random.default_rng(7)
+        grain = rng.normal(0, 1, (y1 - y0, x1 - x0, 1)).astype(np.float32)
+        grain = cv2.GaussianBlur(grain, (0, 0), 1.1)[..., None] * 2.2
+        tex = np.clip(med + grain * np.maximum(mad, 2) * 0.7, 0, 255).astype(np.uint8)
+    else:
+        tile = np.concatenate([patch, patch[::-1]], 0)
+        tile = np.concatenate([tile, tile[:, ::-1]], 1)
+        reps = (int(np.ceil((y1 - y0) / tile.shape[0])) + 1, int(np.ceil((x1 - x0) / tile.shape[1])) + 1, 1)
+        tex = np.tile(tile, reps)[: y1 - y0, : x1 - x0]
     mask = (sel[y0:y1, x0:x1]).astype(np.uint8) * 255
     mask[:2], mask[-2:], mask[:, :2], mask[:, -2:] = 0, 0, 0, 0
     bx, by, bw, bh = cv2.boundingRect(mask)
@@ -84,7 +96,7 @@ class StandingRig:
         for f in c["fill"]:
             region = mask_from_poly(shape, _poly(f["poly"]), 0) * (arm_r > 0.05)
             region = cv2.GaussianBlur(region, (0, 0), 0.8)
-            base = texture_fill(base, region, f["sample"])
+            base = texture_fill(base, region, f["sample"], f.get("noise", False))
         self.full = img
         base = drop_specks(base, 600)
         self.base_keep_l = base

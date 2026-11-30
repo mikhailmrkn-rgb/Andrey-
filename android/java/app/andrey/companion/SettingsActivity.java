@@ -61,18 +61,22 @@ public final class SettingsActivity extends Activity {
         // ---------------------------------------------------------------- AI
         section(getString(R.string.s_ai));
         final RadioGroup g = new RadioGroup(this);
-        final RadioButton claude = radio(getString(R.string.s_provider_claude)), server = radio(getString(R.string.s_provider_server));
+        final RadioButton phone = radio(getString(R.string.s_provider_phone)), claude = radio(getString(R.string.s_provider_claude)),
+                server = radio(getString(R.string.s_provider_server));
+        g.addView(phone);
         g.addView(claude);
         g.addView(server);
-        (p.provider().equals("server") ? server : claude).setChecked(true);
+        (p.provider().equals("server") ? server : p.provider().equals("phone") ? phone : claude).setChecked(true);
         g.setOnCheckedChangeListener(new RadioGroup.OnCheckedChangeListener() {
             public void onCheckedChanged(RadioGroup group, int id) {
-                p.edit().putString("provider", id == server.getId() ? "server" : "claude").apply();
+                p.edit().putString("provider", id == server.getId() ? "server" : id == phone.getId() ? "phone" : "claude").apply();
                 build();
             }
         });
         col.addView(g);
-        if (p.provider().equals("claude")) {
+        if (p.provider().equals("phone")) {
+            localSection();
+        } else if (p.provider().equals("claude")) {
             label(KeySetup.status(this));
             final KeySetup.Done rebuild = new KeySetup.Done() {
                 public void done() {
@@ -221,6 +225,103 @@ public final class SettingsActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (col != null) build();
+        App.main.post(tick);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        App.main.removeCallbacks(tick);
+    }
+
+    private TextView localStatus;
+    private final Runnable tick = new Runnable() {
+        public void run() {
+            if (localStatus != null) {
+                LocalAi.Progress pr = LocalAi.progress(SettingsActivity.this);
+                String before = localStatus.getText().toString(), now = localLine(pr);
+                localStatus.setText(now);
+                boolean finished = before.contains("%") && !pr.running && !pr.paused;
+                if (finished) build();
+            }
+            App.main.postDelayed(this, 1000);
+        }
+    };
+
+    private String localLine(LocalAi.Progress pr) {
+        LocalAi.Model m = LocalAi.model(this);
+        if (!LocalAi.supported(this)) return getString(R.string.local_unsupported);
+        if (pr.running || pr.paused)
+            return getString(R.string.local_status_dl, pr.percent(), LocalAi.sizeText(pr.done), LocalAi.sizeText(pr.total))
+                    + (pr.message.isEmpty() ? "" : "\n" + pr.message);
+        if (pr.failed) return "⚠️ " + pr.message;
+        if (LocalAi.ready(this)) return getString(LocalAi.canSee(this) ? R.string.local_status_ready : R.string.local_status_ready_blind, m.name);
+        return getString(R.string.local_status_none, m.name, m.size);
+    }
+
+    /** "On this phone": pick 4B or 2B, download it once, see progress. */
+    private void localSection() {
+        help(getString(R.string.s_phone_help));
+        label(getString(R.string.s_model));
+        RadioGroup mg = new RadioGroup(this);
+        for (final LocalAi.Model m : LocalAi.MODELS) {
+            RadioButton rb = radio(m.name + " (" + m.size + ")" + (m == LocalAi.MODELS[0] ? " · " + getString(R.string.local_best) : " · " + getString(R.string.local_faster)));
+            mg.addView(rb);
+            if (m.id.equals(LocalAi.model(this).id)) rb.setChecked(true);
+            rb.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+                public void onCheckedChanged(CompoundButton b, boolean on) {
+                    if (on && !m.id.equals(LocalAi.model(SettingsActivity.this).id)) {
+                        LocalAi.stop();
+                        p.edit().putString("local_model", m.id).apply();
+                        build();
+                    }
+                }
+            });
+        }
+        col.addView(mg);
+        localStatus = Ui.label(this, localLine(LocalAi.progress(this)), 15, Ui.text(this), false);
+        localStatus.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 6));
+        col.addView(localStatus);
+        LinearLayout row = new LinearLayout(this);
+        LocalAi.Progress pr = LocalAi.progress(this);
+        if (LocalAi.supported(this)) {
+            if (pr.running || pr.paused) {
+                row.addView(Ui.button(this, getString(R.string.local_cancel), Ui.botBubble(this), Ui.text(this), new View.OnClickListener() {
+                    public void onClick(View v) {
+                        LocalAi.cancel(SettingsActivity.this);
+                        build();
+                    }
+                }));
+            } else if (!LocalAi.ready(this)) {
+                row.addView(Ui.button(this, getString(R.string.local_download, LocalAi.model(this).size), Ui.accent(this), 0xFFFFFFFF, new View.OnClickListener() {
+                    public void onClick(View v) {
+                        LocalAi.download(SettingsActivity.this, new Runnable() { public void run() { build(); } });
+                        v.postDelayed(new Runnable() { public void run() { build(); } }, 1500);
+                    }
+                }));
+            } else {
+                row.addView(Ui.button(this, getString(R.string.local_delete), Ui.botBubble(this), Ui.text(this), new View.OnClickListener() {
+                    public void onClick(View v) {
+                        new AlertDialog.Builder(SettingsActivity.this).setMessage(R.string.local_delete_q)
+                                .setPositiveButton(R.string.yes, new DialogInterface.OnClickListener() {
+                                    public void onClick(DialogInterface d, int w) {
+                                        LocalAi.delete(SettingsActivity.this);
+                                        build();
+                                    }
+                                }).setNegativeButton(R.string.no, null).show();
+                    }
+                }));
+            }
+        }
+        col.addView(row, wrap());
+        toggle(getString(R.string.local_mobile), "local_mobile_data", false);
+        long ram = LocalAi.ramBytes(this);
+        help(getString(R.string.local_ram, LocalAi.sizeText(ram)) + (ram < 6_000_000_000L ? " " + getString(R.string.local_ram_low) : ""));
+        label(getString(R.string.local_repo));
+        EditText repo = field("unsloth/Qwen3.5-4B-GGUF", p.p.getString("local_repo", ""), false);
+        repo.addTextChangedListener(saver("local_repo"));
+        col.addView(repo);
+        help(getString(R.string.local_repo_help));
     }
 
     private void restartOverlay() {

@@ -132,7 +132,7 @@ final class ChatSession implements Tools.Listener {
                     }
                     historyProvider = provider;
                     for (Attachment at : atts) tools.addAttachment(at);
-                    if (provider.equals("server")) runOpenAi(text, atts, a);
+                    if (provider.equals("server") || provider.equals("phone")) runOpenAi(text, atts, a, provider.equals("phone"));
                     else runClaude(text, atts, a);
                 } catch (Exception e) {
                     a.error = true;
@@ -416,16 +416,38 @@ final class ChatSession implements Tools.Listener {
     }
 
     // ------------------------------------------------------------ your own server (llama-server)
-    private void runOpenAi(String text, List<Attachment> atts, final Msg out) throws Exception {
-        String base = App.prefs(ctx).serverUrl().trim();
-        if (base.isEmpty()) throw new IOException(App.say("Set your server's address in Settings first, e.g. http://192.168.1.20:8080",
-                "Сначала укажите адрес сервера в настройках, например http://192.168.1.20:8080"));
-        if (!base.matches("(?i)^https?://.*")) base = "http://" + base;
-        base = base.replaceAll("/+$", "").replaceAll("/v1$", "");
+    private void runOpenAi(String text, List<Attachment> atts, final Msg out, boolean phone) throws Exception {
+        String base;
+        boolean canSee = true;
+        String modelName;
+        if (phone) {
+            // Qwen3.5 on this phone: start the bundled llama.cpp server if it's asleep
+            LocalAi.ensureRunning(ctx, new LocalAi.Status() {
+                public void step(String s) {
+                    out.steps.add(s);
+                    changed();
+                }
+            });
+            base = LocalAi.BASE;
+            canSee = LocalAi.canSee(ctx);
+            modelName = LocalAi.model(ctx).id;
+        } else {
+            base = App.prefs(ctx).serverUrl().trim();
+            if (base.isEmpty()) throw new IOException(App.say("Set your server's address in Settings first, e.g. http://192.168.1.20:8080",
+                    "Сначала укажите адрес сервера в настройках, например http://192.168.1.20:8080"));
+            if (!base.matches("(?i)^https?://.*")) base = "http://" + base;
+            base = base.replaceAll("/+$", "").replaceAll("/v1$", "");
+            modelName = App.prefs(ctx).serverModel().isEmpty() ? "local" : App.prefs(ctx).serverModel();
+        }
         if (openai.length() == 0) openai.put(new JSONObject().put("role", "system").put("content", systemPrompt()));
         JSONArray parts = new JSONArray();
         StringBuilder docText = new StringBuilder();
         for (Attachment a : atts) {
+            if (!canSee && (a.kind == Attachment.Kind.IMAGE || a.kind == Attachment.Kind.PDF)) {
+                docText.append("(The user attached the picture or PDF \"").append(a.name)
+                        .append("\", but the picture part of the model isn't downloaded, so you can't see it. Say so.)\n");
+                continue;
+            }
             switch (a.kind) {
                 case IMAGE:
                     parts.put(new JSONObject().put("type", "image_url").put("image_url", new JSONObject().put("url", "data:image/jpeg;base64," + a.jpegBase64)));
@@ -461,8 +483,9 @@ final class ChatSession implements Tools.Listener {
                     if (!out.thinking) { out.thinking = true; changed(); }
                 }
             });
-            JSONObject body = new JSONObject().put("model", App.prefs(ctx).serverModel().isEmpty() ? "local" : App.prefs(ctx).serverModel())
-                    .put("stream", true).put("messages", openai).put("tools", Tools.openAiDefinitions()).put("max_tokens", 8192);
+            if (phone) LocalAi.touch();
+            JSONObject body = new JSONObject().put("model", modelName)
+                    .put("stream", true).put("messages", openai).put("tools", Tools.openAiDefinitions()).put("max_tokens", phone ? 3072 : 8192);
             HttpURLConnection c = (HttpURLConnection) new URL(base + "/v1/chat/completions").openConnection();
             c.setRequestMethod("POST");
             c.setDoOutput(true);

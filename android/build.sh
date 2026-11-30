@@ -41,8 +41,19 @@ javac --release 8 -Xlint:-options -nowarn -encoding UTF-8 -cp "$ANDROID_JAR" -d 
   $(find "$OUT/gen" "$HERE/java" -name '*.java')
 dalvik-exchange --dex --min-sdk-version=24 --output="$OUT/classes.dex" "$OUT/classes"
 
-# 4. package, align, sign
-(cd "$OUT" && aapt add app.unsigned.apk classes.dex > /dev/null)
+# 4. the on-phone AI server (static arm64 llama-server); stub files let 32-bit and x86 phones still install
+if [ ! -s "$HERE/native/out/libllamaserver.so" ] || [ ! -s "$HERE/native/out/libllamaserver_base.so" ]; then
+  echo "Building llama-server for phones (takes a while the first time)…"
+  "$HERE/native/build_llama.sh"
+fi
+mkdir -p "$OUT/lib/arm64-v8a" "$OUT/lib/armeabi-v7a" "$OUT/lib/x86_64"
+cp "$HERE/native/out/libllamaserver.so" "$HERE/native/out/libllamaserver_base.so" "$OUT/lib/arm64-v8a/"
+echo "no on-phone AI on this kind of phone" > "$OUT/lib/armeabi-v7a/libandrey_none.so"
+echo "no on-phone AI on this kind of phone" > "$OUT/lib/x86_64/libandrey_none.so"
+
+# 5. package, align, sign
+(cd "$OUT" && aapt add app.unsigned.apk classes.dex lib/arm64-v8a/libllamaserver.so lib/arm64-v8a/libllamaserver_base.so \
+  lib/armeabi-v7a/libandrey_none.so lib/x86_64/libandrey_none.so > /dev/null)
 zipalign -f -p 4 "$OUT/app.unsigned.apk" "$OUT/app.aligned.apk"
 if [ ! -f "$KEYSTORE" ]; then
   mkdir -p "$(dirname "$KEYSTORE")"

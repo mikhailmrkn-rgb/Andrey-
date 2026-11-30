@@ -101,13 +101,39 @@ public final class MainActivity extends Activity {
         super.onResume();
         stage.pause(false);
         if (App.prefs(this).overlayWanted() && Settings.canDrawOverlays(this)) OverlayService.ensure(this);
+        // the on-phone AI (Qwen3.5) downloads once, by itself, the first time the app opens (over Wi-Fi)
+        Prefs p = App.prefs(this);
+        if (!p.p.getBoolean("local_auto_started", false) && LocalAi.supported(this) && !LocalAi.ready(this)) {
+            p.edit().putBoolean("local_auto_started", true).apply();
+            LocalAi.download(this, new Runnable() { public void run() { refresh(); } });
+        }
         refresh();
+        App.main.postDelayed(tick, 1000);
     }
 
     @Override
     protected void onPause() {
         stage.pause(true);
+        App.main.removeCallbacks(tick);
         super.onPause();
+    }
+
+    private TextView localCard;
+    private final Runnable tick = new Runnable() {
+        public void run() {
+            if (localCard != null) {
+                LocalAi.Progress pr = LocalAi.progress(MainActivity.this);
+                if (pr.running || pr.paused) localCard.setText(localText(pr));
+                else refresh();
+            }
+            App.main.postDelayed(this, 1000);
+        }
+    };
+
+    private String localText(LocalAi.Progress pr) {
+        LocalAi.Model m = LocalAi.model(this);
+        return getString(R.string.local_card_dl, m.name, pr.percent(), LocalAi.sizeText(pr.done), LocalAi.sizeText(pr.total))
+                + (pr.message.isEmpty() ? "" : " · " + pr.message);
     }
 
     private boolean overlayOn() {
@@ -139,6 +165,33 @@ public final class MainActivity extends Activity {
         stats.setText(getString(R.string.stats_today, (int) s.optDouble("focus_minutes", 0), (int) s.optDouble("sessions", 0),
                 (int) s.optDouble("pushes", 0)));
         setup.removeAllViews();
+        localCard = null;
+        if (LocalAi.supported(this)) {
+            LocalAi.Progress pr = LocalAi.progress(this);
+            if (pr.running || pr.paused) {
+                localCard = note(localText(pr), getString(R.string.local_cancel), new View.OnClickListener() {
+                    public void onClick(View v) {
+                        LocalAi.cancel(MainActivity.this);
+                        refresh();
+                    }
+                });
+            } else if (pr.failed) {
+                note("⚠️ " + pr.message, getString(R.string.local_retry), new View.OnClickListener() {
+                    public void onClick(View v) {
+                        LocalAi.download(MainActivity.this, null);
+                        v.postDelayed(new Runnable() { public void run() { refresh(); } }, 1500);
+                    }
+                });
+            } else if (!LocalAi.ready(this) && App.prefs(this).provider().equals("phone")) {
+                note(getString(R.string.local_card_none, LocalAi.model(this).name), getString(R.string.local_download, LocalAi.model(this).size),
+                        new View.OnClickListener() {
+                            public void onClick(View v) {
+                                LocalAi.download(MainActivity.this, null);
+                                v.postDelayed(new Runnable() { public void run() { refresh(); } }, 1500);
+                            }
+                        });
+            }
+        }
         if (!Settings.canDrawOverlays(this)) {
             note(getString(R.string.need_overlay), getString(R.string.allow), new View.OnClickListener() {
                 public void onClick(View v) {
@@ -173,17 +226,19 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void note(String text, String action, View.OnClickListener l) {
+    private TextView note(String text, String action, View.OnClickListener l) {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setBackground(Ui.round(Ui.alpha(Ui.accent(this), 0.12f), Ui.dp(this, 14)));
         row.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10));
-        row.addView(Ui.label(this, text, 14, Ui.text(this), false), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView label = Ui.label(this, text, 14, Ui.text(this), false);
+        row.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         TextView b = Ui.button(this, action, Ui.accent(this), 0xFFFFFFFF, l);
         b.setTextSize(14);
         row.addView(b);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = Ui.dp(this, 10);
         setup.addView(row, lp);
+        return label;
     }
 }

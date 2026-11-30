@@ -28,7 +28,8 @@ final class Prefs {
         p = c.getSharedPreferences("andrey", Context.MODE_PRIVATE);
     }
 
-    String provider() { return p.getString("provider", "claude"); }       // "claude" or "server"
+    /** "phone" (Qwen3.5 on the phone, the default), "claude" or "server" (llama-server on a PC). */
+    String provider() { return p.getString("provider", "phone"); }
     String model() { return p.getString("model", MODELS[0]); }
     boolean webSearch() { return p.getBoolean("web_search", true); }
     String serverUrl() { return p.getString("server_url", ""); }

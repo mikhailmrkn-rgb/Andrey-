@@ -48,6 +48,8 @@ import app.andrey.core.World;
 /** Andrey living on top of other apps: his window, the ball, the focus clock, speech bubbles and the menu. */
 public final class OverlayService extends Service implements Choreographer.FrameCallback {
     static volatile OverlayService instance;
+    /** Room for squash and stretch (and the head turning) without resizing the window. */
+    private static final float SQUASH_ROOM = 1.16f;
     static final String ACT_HIDE = "hide", ACT_SHOW = "show", ACT_FOCUS = "focus", ACT_STOP_FOCUS = "stop_focus", ACT_QUIT = "quit";
 
     private WindowManager wm;
@@ -62,7 +64,9 @@ public final class OverlayService extends Service implements Choreographer.Frame
 
     private CharacterView charView;
     private WindowManager.LayoutParams charLp;
-    private String charPose = "";
+    private String charFamily = "";
+    /** Where the feet (anchor) sit inside Andrey's window; fixed per pose family so nothing jitters. */
+    private float anchorInWinX, anchorInWinY;
     private BallView ballView;
     private WindowManager.LayoutParams ballLp;
     private ClockView clockView;
@@ -335,20 +339,21 @@ public final class OverlayService extends Service implements Choreographer.Frame
             return;
         }
         if (charView.getVisibility() != View.VISIBLE) charView.setVisibility(View.VISIBLE);
-        Sprites.Pose p = sprites.pose(brain.pose);
-        if (!brain.pose.equals(charPose)) {
-            int mw = 0, mh = 0;
-            for (android.graphics.Bitmap b : p.frames) {
-                mw = Math.max(mw, b.getWidth());
-                mh = Math.max(mh, b.getHeight());
-            }
-            charLp.width = (int) Math.ceil(mw * scale * 1.15f) + 8;
-            charLp.height = (int) Math.ceil(mh * scale * 1.3f) + 8;
-            charPose = brain.pose;
+        // One window size per family of poses, with the feet at a fixed point inside it. The window only ever
+        // moves with Andrey's feet, and the picture never shifts inside it, so late window moves can't shake him.
+        String fam = Sprites.family(brain.pose);
+        if (!fam.equals(charFamily)) {
+            float[] e = sprites.extents(fam); // left, right, up, down from the feet, in sprite pixels
+            float half = Math.max(e[0], e[1]) * scale * SQUASH_ROOM + 6;
+            float up = e[2] * scale * SQUASH_ROOM + 6, down = e[3] * scale * SQUASH_ROOM + 6;
+            charLp.width = (int) Math.ceil(half * 2);
+            charLp.height = (int) Math.ceil(up + down);
+            anchorInWinX = charLp.width / 2f;
+            anchorInWinY = (float) Math.ceil(up);
+            charFamily = fam;
         }
-        float[] r = sprites.bounds(brain, scale);
-        int x = Math.round(r[0] + r[2] / 2 - charLp.width / 2f);
-        int y = Math.round(r[1] + r[3] - charLp.height + 4);
+        int x = (int) Math.round(brain.x - anchorInWinX);
+        int y = (int) Math.round(brain.y + brain.offsetY - anchorInWinY);
         if (x != charLp.x || y != charLp.y || charView.lastW != charLp.width || charView.lastH != charLp.height) {
             charLp.x = x;
             charLp.y = y;
@@ -733,7 +738,10 @@ public final class OverlayService extends Service implements Choreographer.Frame
 
         @Override
         protected void onDraw(Canvas c) {
-            if (brain.pose != null) sprites.draw(c, brain, scale, charLp.x, charLp.y);
+            // draw relative to the feet, not to where the window was asked to be
+            if (brain.pose != null) {
+                sprites.draw(c, brain, scale, (float) (brain.x - anchorInWinX), (float) (brain.y + brain.offsetY - anchorInWinY));
+            }
         }
 
         @Override

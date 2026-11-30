@@ -37,6 +37,7 @@ Works on Android 8.0 and newer.
 
 Pick one in Settings:
 
+- **On this phone (the default):** Qwen3.5 4B runs right on your phone, free and offline, through a llama.cpp server built into the app. The first time you open the app, it downloads the model once from Hugging Face over Wi-Fi (about 3.3 GB including the picture part). There's a progress bar on the home screen, and the download carries on after interruptions. On phones with less memory, pick Qwen3.5 2B instead. The model is unloaded after 20 quiet minutes to free memory. It needs a 64-bit ARM phone, which is almost every phone from the last several years.
 - **Claude:** paste your own API key from console.anthropic.com. It's encrypted with the Android Keystore and only ever sent to `api.anthropic.com`. Opus 5.5 is the default. Sonnet 5.5 and Haiku 5.5 are faster and cheaper. Claude can also search and read the web.
 - **Your own server:** run `llama-server` (from llama.cpp) on your PC, for example with Qwen3.5 4B and its `mmproj` file so it can see pictures. Start it with `--host 0.0.0.0 --jinja`, then type its address, e.g. `http://192.168.1.20:8080`. The phone and PC must be on the same Wi-Fi.
 
@@ -52,7 +53,7 @@ On Ubuntu 24.04:
 sudo apt install aapt dalvik-exchange zipalign apksigner android-framework-res openjdk-21-jdk-headless python3-pil
 pip install -r tools/sprites/requirements.txt   # only needed to make the sprites
 # put the photos in photos/ (see tools/sprites/README.md), then:
-./android/build.sh          # -> android/build/Andrey-<version>.apk
+./android/build.sh          # -> android/build/Andrey-<version>.apk (the first run also builds llama-server; see android/native/)
 ./android/test.sh           # unit tests: behaviour, physics, ball, maths, Office files, AI streams
 ./android/smoke_test.sh     # starts the real screens and service on Android 8.1 (needs Maven + Java 8)
 ```

@@ -59,8 +59,13 @@ public class SmokeTest {
         assertEquals(ChatActivity.class.getName(), next.getComponent().getClassName());
     }
 
+    private static void provider(String p) {
+        App.prefs(RuntimeEnvironment.application).edit().putString("provider", p).apply();
+    }
+
     @Test
     public void chatWithoutKeyExplainsWhatToDo() throws Exception {
+        provider("claude");
         ChatActivity c = Robolectric.setupActivity(ChatActivity.class);
         View root = c.getWindow().getDecorView();
         EditText input = null;
@@ -78,7 +83,36 @@ public class SmokeTest {
     }
 
     @Test
+    public void phoneAiExplainsWhenItCantRun() throws Exception {
+        provider("phone");
+        ChatActivity c = Robolectric.setupActivity(ChatActivity.class);
+        ChatSession.get(c).reset();
+        View root = c.getWindow().getDecorView();
+        EditText input = null;
+        for (TextView t : texts(root, new ArrayList<TextView>())) if (t instanceof EditText) input = (EditText) t;
+        input.setText("hello");
+        find(root, "➤").performClick();
+        for (int i = 0; i < 50 && ChatSession.get(c).busy; i++) {
+            Thread.sleep(50);
+            ShadowLooper.idleMainLooper(10, TimeUnit.MILLISECONDS);
+        }
+        ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS);
+        // no llama-server binary in this test runtime, so it must say so instead of crashing
+        assertNotNull(find(root, "on-phone AI"));
+        LocalAi.Progress pr = LocalAi.progress(c);
+        assertTrue(!pr.running && !LocalAi.ready(c));
+    }
+
+    @Test
+    public void settingsShowPhoneAi() {
+        provider("phone");
+        SettingsActivity s = Robolectric.setupActivity(SettingsActivity.class);
+        assertNotNull(find(s.getWindow().getDecorView(), "Qwen3.5"));
+    }
+
+    @Test
     public void pastedKeyIsNeverSentToTheAi() throws Exception {
+        provider("claude");
         ChatActivity c = Robolectric.setupActivity(ChatActivity.class);
         ChatSession.get(c).reset();
         View root = c.getWindow().getDecorView();
@@ -94,6 +128,7 @@ public class SmokeTest {
 
     @Test
     public void settingsOpen() {
+        provider("claude");
         SettingsActivity s = Robolectric.setupActivity(SettingsActivity.class);
         assertNotNull(find(s.getWindow().getDecorView(), "Distracting apps"));
         assertNotNull(find(s.getWindow().getDecorView(), "Paste API key"));

@@ -15,3 +15,4 @@ android/assets/
 android/res-gen/
 *.apk
 *.jks
+android/native/out/

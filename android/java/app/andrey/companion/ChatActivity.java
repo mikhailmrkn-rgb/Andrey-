@@ -264,6 +264,7 @@ public final class ChatActivity extends Activity implements ChatSession.Listener
         session.tools.ui = this;
         Prefs p = App.prefs(this);
         subtitle.setText(p.provider().equals("server") ? getString(R.string.on_your_server)
+                : p.provider().equals("phone") ? getString(R.string.on_this_phone, LocalAi.model(this).name)
                 : Prefs.MODEL_NAMES[Math.max(0, java.util.Arrays.asList(Prefs.MODELS).indexOf(p.model()))]);
         render();
         if (OverlayService.instance != null) OverlayService.instance.wakeUp();

@@ -251,7 +251,7 @@ public final class Brain {
                 break;
             case WAVE:
                 pose = "wave";
-                frame = (int) (modeT * 6) % 4;
+                frame = (int) (modeT * 10); // the renderer wraps it round the 8 wave frames
                 if (now >= until) set(Mode.IDLE);
                 break;
             case HIGH_FIVE:

@@ -92,7 +92,8 @@ def standing_family(st, cfg):
     poses["idle"] = [R.full]
     behind = {"upper_r": -1, "fore_r": -0.5}
     rig1 = R.rig(False)
-    poses["wave"] = [rig1.render({"upper_r": -128, "fore_r": f}, z=behind) for f in (-30, -48, -66, -48)]
+    wv = c.get("wave", {"upper": [-128] * 4, "fore": [-30, -48, -66, -48]})
+    poses["wave"] = [rig1.render({"upper_r": u, "fore_r": f}, z=behind) for u, f in zip(wv["upper"], wv["fore"])]
     poses["high_five"] = [rig1.render({"upper_r": -150, "fore_r": -12}, z=behind)]
     rig2 = R.rig(True)
     poses["arms_crossed"] = [rig2.render({"upper_r": -10, "fore_r": 96, "upper_l": 10, "fore_l": -99},
@@ -312,13 +313,13 @@ def walking_family(cfg):
         ((8, -22, 4), (4, -2, 0)),
         ((18, 6, 0), (-6, -10, 6)),
     ]
-    run_keys = [
-        ((34, 24, -6), (-26, -60, 30), 7, 0),
-        ((18, 2, 0), (-10, -88, 24), 7, 0),
-        ((-4, -18, 10), (28, -40, 10), 7, 10),
-        ((-26, -60, 30), (34, 24, -6), 7, 0),
-        ((-10, -88, 24), (18, 2, 0), 7, 0),
-        ((28, -40, 10), (-4, -18, 10), 7, 10),
+    run_keys = [  # lean is negative: forwards, towards the way he faces
+        ((34, 24, -6), (-26, -60, 30), -7, 0),
+        ((18, 2, 0), (-10, -88, 24), -7, 0),
+        ((-4, -18, 10), (28, -40, 10), -7, 10),
+        ((-26, -60, 30), (34, 24, -6), -7, 0),
+        ((-10, -88, 24), (18, 2, 0), -7, 0),
+        ((28, -40, 10), (-4, -18, 10), -7, 10),
     ]
     walk = [pose(f, b) for f, b in walk_keys]
     run = [pose(f, b, lean, lift) for f, b, lean, lift in run_keys]
@@ -443,7 +444,7 @@ def main(argv=None):
         cv2.imwrite(str(out / fn), cv2.cvtColor(to_u8_rgba(patch), cv2.COLOR_RGBA2BGRA))
         (blink_files if blink else head_files)[f"{yaw},{pitch}"] = fn
     manifest["head"] = {"yaws": YAWS, "pitches": PITCHES, "files": head_files, "blink": blink_files}
-    tracked = {"idle", "sit", "arms_crossed", "hold_ball", "tap"}
+    tracked = {"idle", "sit", "arms_crossed", "hold_ball", "tap", "wave", "high_five"}
     for name, frames in poses.items():
         if name == "sit":
             anchor = lambda sm: (centre_x, seat)
@@ -466,10 +467,11 @@ def main(argv=None):
     Js = st["lm"]["joints"]
     torso_s = np.linalg.norm(np.add(Js["l_shoulder"], Js["r_shoulder"]) / 2 - np.add(Js["l_hip"], Js["r_hip"]) / 2)
     sw = s * torso_s / torso_w * cfg["walking"].get("size_fix", 1.0)
+    hip_x = (cfg["walking"].get("anchor_x", cfg["walking"]["hip"][0]) + 120) * sw
     for name, frames in wposes.items():
         def anchor(sm):
             x0_, y0_, x1_, y1_ = alpha_bbox(sm, 0.3)
-            return ((x0_ + x1_) / 2, y1_ + 1)
+            return (hip_x, y1_ + 1)
         manifest["poses"][name] = export(frames, sw, out, name, anchor, sheet)
         manifest["poses"][name]["faces"] = "right"
 
@@ -494,7 +496,7 @@ def main(argv=None):
     ball = make_ball(int(cfg["target_height"] * 0.085))
     cv2.imwrite(str(out / "ball.png"), cv2.cvtColor(to_u8_rgba(ball), cv2.COLOR_RGBA2BGRA))
     manifest["ball"] = "ball.png"
-    timing = {"idle": 1, "wave": 6, "walk": 10, "run": 14, "sit": 3, "nap": 0.6}
+    timing = {"idle": 1, "wave": 10, "walk": 10, "run": 14, "sit": 3, "nap": 0.6}
     for k, v in timing.items():
         if k in manifest["poses"]:
             manifest["poses"][k]["fps"] = v
