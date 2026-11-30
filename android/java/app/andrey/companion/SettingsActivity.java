@@ -235,14 +235,14 @@ public final class SettingsActivity extends Activity {
     }
 
     private TextView localStatus;
+    private boolean lastReady, lastRunning;
     private final Runnable tick = new Runnable() {
         public void run() {
             if (localStatus != null) {
                 LocalAi.Progress pr = LocalAi.progress(SettingsActivity.this);
                 String before = localStatus.getText().toString(), now = localLine(pr);
                 localStatus.setText(now);
-                boolean finished = before.contains("%") && !pr.running && !pr.paused;
-                if (finished) build();
+                if (pr.ready != lastReady || pr.running != lastRunning) build();
             }
             App.main.postDelayed(this, 1000);
         }
@@ -251,6 +251,8 @@ public final class SettingsActivity extends Activity {
     private String localLine(LocalAi.Progress pr) {
         LocalAi.Model m = LocalAi.model(this);
         if (!LocalAi.supported(this)) return getString(R.string.local_unsupported);
+        if (pr.ready) return getString(LocalAi.canSee(this) ? R.string.local_status_ready : R.string.local_status_ready_blind, m.name);
+        if (pr.checking) return pr.message;
         if (pr.running || pr.paused)
             return getString(R.string.local_status_dl, pr.percent(), LocalAi.sizeText(pr.done), LocalAi.sizeText(pr.total))
                     + (pr.message.isEmpty() ? "" : "\n" + pr.message);
@@ -279,13 +281,18 @@ public final class SettingsActivity extends Activity {
             });
         }
         col.addView(mg);
-        localStatus = Ui.label(this, localLine(LocalAi.progress(this)), 15, Ui.text(this), false);
+        LocalAi.Progress first = LocalAi.progress(this);
+        lastReady = first.ready;
+        lastRunning = first.running;
+        localStatus = Ui.label(this, localLine(first), 15, Ui.text(this), false);
         localStatus.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 6));
         col.addView(localStatus);
         LinearLayout row = new LinearLayout(this);
         LocalAi.Progress pr = LocalAi.progress(this);
         if (LocalAi.supported(this)) {
-            if (pr.running || pr.paused) {
+            if (pr.checking) {
+                // nothing to press while the downloaded file is being checked
+            } else if (pr.running || pr.paused) {
                 row.addView(Ui.button(this, getString(R.string.local_cancel), Ui.botBubble(this), Ui.text(this), new View.OnClickListener() {
                     public void onClick(View v) {
                         LocalAi.cancel(SettingsActivity.this);

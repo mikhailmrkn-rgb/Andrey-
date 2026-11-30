@@ -63,6 +63,79 @@ public class CoreTest {
         assertEquals("sk-ant-…EFGH", Keys.mask(k));
     }
 
+    // ------------------------------------------------------------------ model downloads
+    private static java.io.File tmpFile(String dir, String name, long len) throws Exception {
+        java.io.File d = new java.io.File(System.getProperty("java.io.tmpdir"), "dl-test-" + dir);
+        d.mkdirs();
+        java.io.File f = new java.io.File(d, name);
+        try (java.io.RandomAccessFile r = new java.io.RandomAccessFile(f, "rw")) { r.setLength(len); }
+        return f;
+    }
+
+    @Test
+    public void stuckAtHundredPercentFinishes() throws Exception {
+        // what happened on the phone: the model arrived in full at its final path, its job still says
+        // "running", and a duplicate job is half way through "model-1.gguf"
+        java.io.File done = tmpFile("stuck", "model.gguf", 1000);
+        java.io.File dup = tmpFile("stuck", "model-1.gguf", 100);
+        java.io.File proj = tmpFile("stuck", "mmproj.gguf", 300);
+        String dir = done.getParent();
+        List<Downloads.Want> wants = Arrays.asList(
+                new Downloads.Want("model.gguf", 1000, done.getPath(), dir + "/dl/model.gguf", false),
+                new Downloads.Want("mmproj.gguf", 300, proj.getPath(), dir + "/dl/mmproj.gguf", true));
+        List<Downloads.Job> jobs = Arrays.asList(
+                new Downloads.Job(1, Downloads.RUNNING, done.getPath(), 1000, 1000),
+                new Downloads.Job(2, Downloads.RUNNING, dup.getPath(), 100, 100),
+                new Downloads.Job(3, Downloads.SUCCESSFUL, proj.getPath(), 300, 300));
+        Downloads.Plan p = Downloads.decide(wants, jobs, false);
+        assertEquals(100, p.percent());
+        assertEquals(p.total, p.done);              // never more than 100%
+        assertFalse("not 'still downloading'", p.active);
+        assertEquals(1, p.check.size());           // the finished model gets fingerprinted
+        assertEquals(done.getPath(), p.check.get(0)[1]);
+        assertTrue(p.remove.contains(2L));         // the duplicate goes
+        assertTrue(p.forget.contains(3L));         // finished projector kept, its job forgotten
+        assertFalse(p.remove.contains(3L));
+        assertTrue(p.enqueue.isEmpty());           // nothing downloaded twice
+        // once the model is checked, everything is ready
+        wants.get(0).finalOk = true;
+        Downloads.Plan p2 = Downloads.decide(wants, jobs, false);
+        assertTrue(p2.ready);
+        assertTrue(p2.forget.contains(1L));
+    }
+
+    @Test
+    public void downloadProgressAndRestarts() throws Exception {
+        java.io.File f = tmpFile("prog", "dl-model.gguf", 400);
+        String dir = f.getParent();
+        Downloads.Want w = new Downloads.Want("model.gguf", 1000, dir + "/model.gguf", f.getPath(), false);
+        // half way
+        Downloads.Plan p = Downloads.decide(Arrays.asList(w), Arrays.asList(new Downloads.Job(5, Downloads.RUNNING, f.getPath(), 400, 400)), true);
+        assertTrue(p.active);
+        assertEquals(40, p.percent());
+        assertTrue("never a second download of a running file", p.enqueue.isEmpty());
+        // two jobs for the same file: keep the one further along
+        p = Downloads.decide(Arrays.asList(w), Arrays.asList(new Downloads.Job(5, Downloads.RUNNING, f.getPath(), 400, 400),
+                new Downloads.Job(6, Downloads.PENDING, f.getPath(), 0, 400)), true);
+        assertEquals(Arrays.asList(6L), p.remove);
+        // failed: report it; start again only when asked
+        Downloads.Job failed = new Downloads.Job(7, Downloads.FAILED, f.getPath(), 400, 400);
+        failed.reason = 404;
+        p = Downloads.decide(Arrays.asList(w), Arrays.asList(failed), false);
+        assertTrue(p.failed);
+        assertTrue(p.enqueue.isEmpty());
+        p = Downloads.decide(Arrays.asList(w), Arrays.asList(failed), true);
+        assertEquals(1, p.enqueue.size());
+        assertTrue(p.remove.contains(7L));
+        // finished download in the dl folder: check it and move it into place
+        java.io.File whole = tmpFile("prog", "whole.gguf", 1000);
+        Downloads.Want w2 = new Downloads.Want("whole.gguf", 1000, dir + "/final-whole.gguf", whole.getPath(), false);
+        p = Downloads.decide(Arrays.asList(w2), Arrays.asList(new Downloads.Job(8, Downloads.SUCCESSFUL, whole.getPath(), 1000, 1000)), false);
+        assertEquals(1, p.check.size());
+        assertEquals(dir + "/final-whole.gguf", p.check.get(0)[2]);
+        assertEquals(100, p.percent());
+    }
+
     // ------------------------------------------------------------------ physics
     private static World world() {
         return new World(1080, 2340, 2200, 300);

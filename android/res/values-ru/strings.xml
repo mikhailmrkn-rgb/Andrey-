@@ -119,4 +119,7 @@
     <string name="local_card_dl">Скачивается %1$s для телефона: %2$d%% (%3$s из %4$s)</string>
     <string name="local_card_none">Скачайте %1$s, чтобы Андрей думал прямо на телефоне, даже без интернета.</string>
     <string name="on_this_phone">%1$s на телефоне</string>
+    <string name="local_checking">Проверяю загрузку…</string>
+    <string name="local_checking_pct">Проверяю загрузку… %1$d%%</string>
+    <string name="local_damaged">Файл скачался с ошибкой, скачиваю заново.</string>
 </resources>

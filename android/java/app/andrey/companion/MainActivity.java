@@ -103,6 +103,7 @@ public final class MainActivity extends Activity {
         if (App.prefs(this).overlayWanted() && Settings.canDrawOverlays(this)) OverlayService.ensure(this);
         // the on-phone AI (Qwen3.5) downloads once, by itself, the first time the app opens (over Wi-Fi)
         Prefs p = App.prefs(this);
+        LocalAi.reconcileAsync(this, false, null); // finish, check and tidy up any download already under way
         if (!p.p.getBoolean("local_auto_started", false) && LocalAi.supported(this) && !LocalAi.ready(this)) {
             p.edit().putBoolean("local_auto_started", true).apply();
             LocalAi.download(this, new Runnable() { public void run() { refresh(); } });
@@ -123,7 +124,7 @@ public final class MainActivity extends Activity {
         public void run() {
             if (localCard != null) {
                 LocalAi.Progress pr = LocalAi.progress(MainActivity.this);
-                if (pr.running || pr.paused) localCard.setText(localText(pr));
+                if ((pr.running || pr.paused || pr.checking) && !pr.ready) localCard.setText(localText(pr));
                 else refresh();
             }
             App.main.postDelayed(this, 1000);
@@ -132,6 +133,7 @@ public final class MainActivity extends Activity {
 
     private String localText(LocalAi.Progress pr) {
         LocalAi.Model m = LocalAi.model(this);
+        if (pr.checking) return m.name + ": " + pr.message;
         return getString(R.string.local_card_dl, m.name, pr.percent(), LocalAi.sizeText(pr.done), LocalAi.sizeText(pr.total))
                 + (pr.message.isEmpty() ? "" : " · " + pr.message);
     }
@@ -168,7 +170,7 @@ public final class MainActivity extends Activity {
         localCard = null;
         if (LocalAi.supported(this)) {
             LocalAi.Progress pr = LocalAi.progress(this);
-            if (pr.running || pr.paused) {
+            if ((pr.running || pr.paused || pr.checking) && !pr.ready) {
                 localCard = note(localText(pr), getString(R.string.local_cancel), new View.OnClickListener() {
                     public void onClick(View v) {
                         LocalAi.cancel(MainActivity.this);

@@ -119,4 +119,7 @@
     <string name="local_card_dl">Downloading %1$s for your phone: %2$d%% (%3$s of %4$s)</string>
     <string name="local_card_none">Download %1$s so Andrey can think on your phone, even offline.</string>
     <string name="on_this_phone">%1$s on this phone</string>
+    <string name="local_checking">Checking the download…</string>
+    <string name="local_checking_pct">Checking the download… %1$d%%</string>
+    <string name="local_damaged">The download was damaged, so it’s downloading again.</string>
 </resources>

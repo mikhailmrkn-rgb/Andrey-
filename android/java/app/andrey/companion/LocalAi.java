@@ -19,6 +19,10 @@ import java.net.URL;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+import app.andrey.core.Downloads;
 
 /**
  * The AI that runs on the phone: Qwen3.5 (GGUF) downloaded once from Hugging Face, served by a
@@ -65,7 +69,7 @@ final class LocalAi {
     }
 
     // ================================================================ what to download
-    /** {repo, modelFile, modelSize, mmprojFile, mmprojSize} saved after asking Hugging Face. */
+    /** {repo, model, model_size, model_sha, mmproj, mmproj_size, mmproj_sha} saved after asking Hugging Face. */
     static JSONObject plan(Context c, Model m) {
         try {
             String s = App.prefs(c).p.getString("local_plan_" + m.id, null);
@@ -76,11 +80,14 @@ final class LocalAi {
     }
 
     /** Ask Hugging Face which files a repo has; pick the Q4_K_M model and the picture projector. */
-    static JSONObject resolve(Context c, Model m) throws IOException {
+    static JSONObject resolve(Context c, Model m, String onlyRepo) throws IOException {
         String custom = App.prefs(c).p.getString("local_repo", "").trim();
         List<String> repos = new ArrayList<>();
-        if (!custom.isEmpty()) repos.add(custom);
-        for (String r : m.repos) repos.add(r);
+        if (onlyRepo != null) repos.add(onlyRepo);
+        else {
+            if (!custom.isEmpty()) repos.add(custom);
+            for (String r : m.repos) repos.add(r);
+        }
         StringBuilder tried = new StringBuilder();
         for (String repo : repos) {
             try {
@@ -91,29 +98,26 @@ final class LocalAi {
                     continue;
                 }
                 JSONArray sib = info.getJSONArray("siblings");
-                String best = null, proj = null;
-                long bestSize = 0, projSize = 0;
+                JSONObject best = null, proj = null;
                 int projRank = 99;
                 for (int i = 0; i < sib.length(); i++) {
                     JSONObject f = sib.getJSONObject(i);
-                    String n = f.getString("rfilename");
-                    String low = n.toLowerCase(Locale.ROOT);
-                    long size = f.optLong("size", 0);
+                    String low = f.getString("rfilename").toLowerCase(Locale.ROOT);
                     if (!low.endsWith(".gguf")) continue;
                     if (low.contains("mmproj")) {
                         int rank = low.contains("f16") && !low.contains("bf16") ? 0 : low.contains("q8_0") ? 1 : low.contains("bf16") ? 2 : 3;
-                        if (rank < projRank) { projRank = rank; proj = n; projSize = size; }
-                    } else if (low.contains("q4_k_m") && (best == null || n.length() < best.length())) {
-                        best = n;
-                        bestSize = size;
+                        if (rank < projRank) { projRank = rank; proj = f; }
+                    } else if (low.contains("q4_k_m") && (best == null || low.length() < best.getString("rfilename").length())) {
+                        best = f;
                     }
                 }
                 if (best == null) {
                     tried.append(repo).append(" (no Q4_K_M file) ");
                     continue;
                 }
-                JSONObject plan = new JSONObject().put("repo", repo).put("model", best).put("model_size", bestSize);
-                if (proj != null) plan.put("mmproj", proj).put("mmproj_size", projSize);
+                JSONObject plan = new JSONObject().put("repo", repo).put("model", best.getString("rfilename"))
+                        .put("model_size", size(best)).put("model_sha", sha(best));
+                if (proj != null) plan.put("mmproj", proj.getString("rfilename")).put("mmproj_size", size(proj)).put("mmproj_sha", sha(proj));
                 App.prefs(c).edit().putString("local_plan_" + m.id, plan.toString()).apply();
                 return plan;
             } catch (Exception e) {
@@ -123,10 +127,20 @@ final class LocalAi {
         throw new IOException("Couldn't find " + m.name + " on Hugging Face. Tried: " + tried.toString().trim());
     }
 
+    private static long size(JSONObject f) {
+        JSONObject lfs = f.optJSONObject("lfs");
+        return lfs != null && lfs.optLong("size") > 0 ? lfs.optLong("size") : f.optLong("size", 0);
+    }
+
+    private static String sha(JSONObject f) {
+        JSONObject lfs = f.optJSONObject("lfs");
+        return lfs == null ? "" : lfs.optString("sha256", "");
+    }
+
     // ================================================================ downloading
     static final class Progress {
         long done, total;
-        boolean running, failed, ready, paused;
+        boolean running, failed, ready, paused, checking;
         String message = "";
 
         int percent() {
@@ -134,138 +148,271 @@ final class LocalAi {
         }
     }
 
+    /** Where a finished file lives (the server reads it from here). */
     static File file(Context c, Model m, String name) {
-        return name == null ? null : new File(dir(c, m), new File(name).getName());
+        return name == null || name.isEmpty() ? null : new File(dir(c, m), new File(name).getName());
+    }
+
+    /** Where Android's downloader writes it first; it's checked before it moves next to the others. */
+    static File dlFile(Context c, Model m, String name) {
+        return new File(new File(dir(c, m), "dl"), new File(name).getName());
+    }
+
+    /** Same file, same spelling (/sdcard vs /storage/emulated/0 and the like). */
+    static String canon(File f) {
+        try {
+            return f.getCanonicalPath();
+        } catch (IOException e) {
+            return f.getAbsolutePath();
+        }
+    }
+
+    private static String marker(File f) {
+        return f.length() + ":" + f.lastModified();
+    }
+
+    /** The final file is there, the right size, and its fingerprint was checked. */
+    private static boolean finalOk(Context c, File f, long size) {
+        return f != null && f.exists() && (size <= 0 || f.length() == size)
+                && marker(f).equals(App.prefs(c).p.getString("ok_" + f.getAbsolutePath(), ""));
+    }
+
+    private static List<Downloads.Want> wants(Context c, Model m, JSONObject plan) {
+        List<Downloads.Want> out = new ArrayList<>();
+        if (plan == null) return out;
+        for (String key : new String[]{"model", "mmproj"}) {
+            String name = plan.optString(key, "");
+            if (name.isEmpty()) continue;
+            long size = plan.optLong(key + "_size");
+            File fin = file(c, m, name);
+            out.add(new Downloads.Want(name, size, canon(fin), canon(dlFile(c, m, name)), finalOk(c, fin, size)));
+        }
+        return out;
+    }
+
+    /** All of this app's download jobs, with where they write. */
+    private static List<Downloads.Job> jobs(Context c) {
+        List<Downloads.Job> out = new ArrayList<>();
+        DownloadManager dm = c.getSystemService(DownloadManager.class);
+        try (Cursor cur = dm.query(new DownloadManager.Query())) {
+            while (cur != null && cur.moveToNext()) {
+                long id = cur.getLong(cur.getColumnIndexOrThrow(DownloadManager.COLUMN_ID));
+                String path = App.prefs(c).p.getString("job_" + id, null);
+                String lu = cur.getString(cur.getColumnIndexOrThrow(DownloadManager.COLUMN_LOCAL_URI));
+                if (lu != null && lu.startsWith("file:")) path = Uri.parse(lu).getPath();
+                if (path == null) continue;
+                path = canon(new File(path));
+                File f = new File(path);
+                Downloads.Job j = new Downloads.Job(id, cur.getInt(cur.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)), path,
+                        cur.getLong(cur.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)), f.exists() ? f.length() : -1);
+                j.reason = cur.getInt(cur.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON));
+                out.add(j);
+            }
+        } catch (Exception ignored) {
+        }
+        return out;
     }
 
     static boolean ready(Context c) {
         Model m = model(c);
-        JSONObject p = plan(c, m);
-        if (p == null) return false;
-        File f = file(c, m, p.optString("model"));
-        return f != null && f.exists() && (p.optLong("model_size") <= 0 || f.length() == p.optLong("model_size"))
-                && !downloading(c);
+        List<Downloads.Want> ws = wants(c, m, plan(c, m));
+        if (ws.isEmpty()) return false;
+        // the model itself is enough to chat; the picture part can still be on its way
+        for (Downloads.Want w : ws) if (!w.name.toLowerCase(Locale.ROOT).contains("mmproj") && !w.finalOk) return false;
+        return true;
     }
 
     static boolean canSee(Context c) {
         Model m = model(c);
         JSONObject p = plan(c, m);
         if (p == null || !p.has("mmproj")) return false;
-        File f = file(c, m, p.optString("mmproj"));
-        return f != null && f.exists() && (p.optLong("mmproj_size") <= 0 || f.length() == p.optLong("mmproj_size"));
+        return finalOk(c, file(c, m, p.optString("mmproj")), p.optLong("mmproj_size"));
     }
 
     static boolean downloading(Context c) {
         Progress p = progress(c);
-        return p.running || p.paused;
+        return p.running || p.paused || p.checking;
     }
 
-    /** Start (or carry on with) the one-time download. Runs the Hugging Face lookup on a background thread. */
+    private static final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private static volatile boolean checking;
+    private static volatile long checkDone, checkTotal;
+
+    /** Start (or carry on with) the one-time download. */
     static void download(final Context c, final Runnable onError) {
-        new Thread(new Runnable() {
+        App.prefs(c).edit().remove("local_error").apply();
+        reconcileAsync(c, true, onError);
+    }
+
+    /** Bring the downloads up to date in the background (finish, check, tidy up). Safe to call often. */
+    static void reconcileAsync(final Context c, final boolean wantDownload, final Runnable onError) {
+        // one at a time: a check of a 3 GB file takes a while and the screen asks every second
+        if (busy.get() && !wantDownload) return;
+        busy.set(true);
+        worker.submit(new Runnable() {
             public void run() {
                 try {
-                    Model m = model(c);
-                    App.prefs(c).edit().remove("local_error").apply();
-                    JSONObject p = plan(c, m);
-                    if (p == null) p = resolve(c, m);
-                    long need = 0;
-                    List<String[]> files = new ArrayList<>();
-                    files.add(new String[]{p.getString("model"), String.valueOf(p.optLong("model_size"))});
-                    if (p.has("mmproj")) files.add(new String[]{p.getString("mmproj"), String.valueOf(p.optLong("mmproj_size"))});
-                    for (String[] f : files) {
-                        File local = file(c, m, f[0]);
-                        if (!local.exists() || local.length() != Long.parseLong(f[1])) need += Long.parseLong(f[1]);
-                    }
-                    StatFs st = new StatFs(dir(c, m).getAbsolutePath());
-                    if (need > 0 && st.getAvailableBytes() < need + 300_000_000L) {
-                        throw new IOException(String.format(Locale.US, "Not enough free space: need %.1f GB, the phone has %.1f GB free.",
-                                need / 1e9, st.getAvailableBytes() / 1e9));
-                    }
-                    DownloadManager dm = c.getSystemService(DownloadManager.class);
-                    JSONArray ids = new JSONArray();
-                    boolean mobile = App.prefs(c).p.getBoolean("local_mobile_data", false);
-                    for (String[] f : files) {
-                        File local = file(c, m, f[0]);
-                        if (local.exists() && local.length() == Long.parseLong(f[1])) continue;
-                        if (local.exists()) local.delete();
-                        Uri src = Uri.parse("https://huggingface.co/" + p.getString("repo") + "/resolve/main/" + Uri.encode(f[0], "/") + "?download=true");
-                        DownloadManager.Request r = new DownloadManager.Request(src)
-                                .setTitle("Andrey: " + m.name + (f[0].toLowerCase(Locale.ROOT).contains("mmproj") ? " (pictures)" : ""))
-                                .setDescription(c.getString(R.string.local_dl_desc))
-                                .setDestinationInExternalFilesDir(c, null, "models/" + m.id + "/" + local.getName())
-                                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                                .setAllowedOverRoaming(false)
-                                .setAllowedNetworkTypes(mobile ? DownloadManager.Request.NETWORK_WIFI | DownloadManager.Request.NETWORK_MOBILE
-                                        : DownloadManager.Request.NETWORK_WIFI);
-                        r.setAllowedOverMetered(mobile);
-                        ids.put(dm.enqueue(r));
-                    }
-                    App.prefs(c).edit().putString("local_downloads", ids.toString()).apply();
+                    reconcile(c.getApplicationContext(), wantDownload);
                 } catch (Exception e) {
                     App.prefs(c).edit().putString("local_error", e.getMessage()).apply();
                     if (onError != null) App.main.post(onError);
+                } finally {
+                    busy.set(false);
                 }
             }
-        }).start();
+        });
     }
 
+    private static final java.util.concurrent.atomic.AtomicBoolean busy = new java.util.concurrent.atomic.AtomicBoolean();
+
+    private static synchronized void reconcile(Context c, boolean wantDownload) throws Exception {
+        Model m = model(c);
+        JSONObject plan = plan(c, m);
+        if (plan == null) {
+            if (!wantDownload) return;
+            plan = resolve(c, m, null);
+        } else if (plan.optString("model_sha", "").isEmpty()) {
+            // made by an older version: fetch the fingerprints so the files can be checked
+            try {
+                plan = resolve(c, m, plan.getString("repo"));
+            } catch (Exception ignored) {
+            }
+        }
+        List<Downloads.Want> ws = wants(c, m, plan);
+        Downloads.Plan p = Downloads.decide(ws, jobs(c), wantDownload);
+        DownloadManager dm = c.getSystemService(DownloadManager.class);
+        // 1. finished files: fingerprint them and move them into place
+        for (String[] chk : p.check) {
+            long id = Long.parseLong(chk[0]);
+            File from = new File(chk[1]), to = new File(chk[2]);
+            String key = chk[3].equals(plan.optString("model")) ? "model" : "mmproj";
+            String want = plan.optString(key + "_sha", "");
+            boolean good = want.isEmpty() || want.equalsIgnoreCase(sha256(from));
+            if (good) {
+                if (!from.getAbsolutePath().equals(to.getAbsolutePath())) {
+                    if (to.exists()) to.delete();
+                    to.getParentFile().mkdirs();
+                    if (!from.renameTo(to)) throw new IOException("Couldn't move " + from.getName() + " into place");
+                }
+                App.prefs(c).edit().putString("ok_" + to.getAbsolutePath(), marker(to)).apply();
+                if (id >= 0) {
+                    if (to.getAbsolutePath().equals(from.getAbsolutePath())) forget(dm, id, to);
+                    else dm.remove(id); // its file has moved, so nothing is deleted
+                }
+            } else {
+                // damaged: throw it away and fetch it again
+                if (id >= 0) dm.remove(id);
+                from.delete();
+                App.prefs(c).edit().putString("local_error", c.getString(R.string.local_damaged)).apply();
+                if (!wantDownload) reconcileAsync(c, true, null);
+            }
+        }
+        // 2. tidy up duplicates and leftovers
+        for (long id : p.remove) dm.remove(id);
+        for (long id : p.forget) {
+            for (Downloads.Job j : jobs(c)) if (j.id == id) forget(dm, id, new File(j.path));
+        }
+        for (String path : p.deleteFiles) new File(path).delete();
+        // 3. start what's missing (never a second copy of a running download)
+        boolean mobile = App.prefs(c).p.getBoolean("local_mobile_data", false);
+        for (Downloads.Want w : p.enqueue) {
+            File dest = new File(w.dlPath);
+            dest.getParentFile().mkdirs();
+            Uri src = Uri.parse("https://huggingface.co/" + plan.getString("repo") + "/resolve/main/" + Uri.encode(w.name, "/") + "?download=true");
+            DownloadManager.Request r = new DownloadManager.Request(src)
+                    .setTitle("Andrey: " + m.name + (w.name.toLowerCase(Locale.ROOT).contains("mmproj") ? " (pictures)" : ""))
+                    .setDescription(c.getString(R.string.local_dl_desc))
+                    .setDestinationInExternalFilesDir(c, null, "models/" + m.id + "/dl/" + dest.getName())
+                    .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                    .setAllowedOverRoaming(false)
+                    .setAllowedNetworkTypes(mobile ? DownloadManager.Request.NETWORK_WIFI | DownloadManager.Request.NETWORK_MOBILE
+                            : DownloadManager.Request.NETWORK_WIFI);
+            r.setAllowedOverMetered(mobile);
+            if (wantDownload && w.size > 0) {
+                StatFs st = new StatFs(dir(c, m).getAbsolutePath());
+                if (st.getAvailableBytes() < w.size + 300_000_000L) {
+                    throw new IOException(String.format(Locale.US, "Not enough free space: need %.1f GB, the phone has %.1f GB free.",
+                            w.size / 1e9, st.getAvailableBytes() / 1e9));
+                }
+            }
+            long id = dm.enqueue(r);
+            App.prefs(c).edit().putString("job_" + id, canon(dest)).apply();
+        }
+        if (Downloads.decide(wants(c, m, plan), jobs(c), false).ready) App.prefs(c).edit().remove("local_error").apply();
+    }
+
+    /** Remove a download job but keep its (finished) file: Android deletes a job's file when the job goes. */
+    private static void forget(DownloadManager dm, long id, File keep) {
+        File aside = new File(keep.getParentFile(), keep.getName() + ".keep");
+        boolean moved = keep.exists() && keep.renameTo(aside);
+        try {
+            dm.remove(id);
+        } finally {
+            if (moved) aside.renameTo(keep);
+        }
+    }
+
+    private static String sha256(File f) throws Exception {
+        checking = true;
+        checkDone = 0;
+        checkTotal = f.length();
+        try (java.io.InputStream in = new java.io.FileInputStream(f)) {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[1 << 20];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                md.update(buf, 0, n);
+                checkDone += n;
+            }
+            StringBuilder b = new StringBuilder();
+            for (byte x : md.digest()) b.append(String.format(Locale.US, "%02x", x));
+            return b.toString();
+        } finally {
+            checking = false;
+        }
+    }
+
+    /** Quick look for the screen: nothing heavy happens here. */
     static Progress progress(Context c) {
         Progress out = new Progress();
         Model m = model(c);
         JSONObject plan = plan(c, m);
         String err = App.prefs(c).p.getString("local_error", null);
-        if (err != null) {
+        Downloads.Plan p = Downloads.decide(wants(c, m, plan), jobs(c), false);
+        out.done = p.done;
+        out.total = p.total;
+        out.running = p.active;
+        out.paused = p.paused;
+        out.ready = p.ready;
+        out.checking = checking || !p.check.isEmpty();
+        if (checking && checkTotal > 0) out.message = c.getString(R.string.local_checking_pct, (int) (checkDone * 100 / checkTotal));
+        else if (out.checking) out.message = c.getString(R.string.local_checking);
+        else if (p.paused) out.message = c.getString(R.string.local_wait_wifi);
+        if (p.failed) {
+            out.failed = true;
+            out.message = c.getString(R.string.local_failed, p.failReason);
+        } else if (err != null && !p.ready && !p.active) {
             out.failed = true;
             out.message = err;
         }
-        try {
-            JSONArray ids = new JSONArray(App.prefs(c).p.getString("local_downloads", "[]"));
-            if (plan != null) {
-                out.total = plan.optLong("model_size") + plan.optLong("mmproj_size");
-                File f1 = file(c, m, plan.optString("model")), f2 = file(c, m, plan.optString("mmproj", null));
-                if (f1 != null && f1.exists() && f1.length() == plan.optLong("model_size")) out.done += f1.length();
-                if (f2 != null && f2.exists() && f2.length() == plan.optLong("mmproj_size")) out.done += f2.length();
-            }
-            if (ids.length() > 0) {
-                DownloadManager dm = c.getSystemService(DownloadManager.class);
-                long[] q = new long[ids.length()];
-                for (int i = 0; i < q.length; i++) q[i] = ids.getLong(i);
-                try (Cursor cur = dm.query(new DownloadManager.Query().setFilterById(q))) {
-                    while (cur != null && cur.moveToNext()) {
-                        int status = cur.getInt(cur.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
-                        long so = cur.getLong(cur.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));
-                        int reason = cur.getInt(cur.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON));
-                        if (status == DownloadManager.STATUS_SUCCESSFUL) continue; // counted from the file above
-                        out.done += Math.max(0, so);
-                        if (status == DownloadManager.STATUS_RUNNING || status == DownloadManager.STATUS_PENDING) out.running = true;
-                        if (status == DownloadManager.STATUS_PAUSED) {
-                            out.paused = true;
-                            out.message = reason == DownloadManager.PAUSED_QUEUED_FOR_WIFI || reason == DownloadManager.PAUSED_WAITING_FOR_NETWORK
-                                    ? c.getString(R.string.local_wait_wifi) : c.getString(R.string.local_paused);
-                        }
-                        if (status == DownloadManager.STATUS_FAILED) {
-                            out.failed = true;
-                            out.message = c.getString(R.string.local_failed, reason);
-                        }
-                    }
-                }
-            }
-        } catch (Exception ignored) {
-        }
-        out.ready = !out.running && !out.paused && plan != null && file(c, m, plan.optString("model")).exists()
-                && file(c, m, plan.optString("model")).length() == plan.optLong("model_size");
+        // finished files that still need their fingerprint check, or leftovers to clear: do it now
+        if (!p.check.isEmpty() || !p.remove.isEmpty() || !p.forget.isEmpty()) reconcileAsync(c, false, null);
         return out;
     }
 
     static void cancel(Context c) {
-        try {
-            JSONArray ids = new JSONArray(App.prefs(c).p.getString("local_downloads", "[]"));
-            DownloadManager dm = c.getSystemService(DownloadManager.class);
-            for (int i = 0; i < ids.length(); i++) dm.remove(ids.getLong(i));
-        } catch (Exception ignored) {
+        DownloadManager dm = c.getSystemService(DownloadManager.class);
+        Model m = model(c);
+        for (Downloads.Job j : jobs(c)) {
+            if (j.path == null || !j.path.contains("/models/")) continue;
+            File f = new File(j.path);
+            // keep files that are already finished and checked
+            if (finalOk(c, f, f.length()) || App.prefs(c).p.contains("ok_" + j.path)) forget(dm, j.id, f);
+            else dm.remove(j.id);
         }
-        App.prefs(c).edit().remove("local_downloads").remove("local_error").apply();
+        File[] left = new File(dir(c, m), "dl").listFiles();
+        if (left != null) for (File f : left) f.delete();
+        App.prefs(c).edit().remove("local_error").apply();
     }
 
     static void delete(Context c) {
@@ -273,7 +420,7 @@ final class LocalAi {
         cancel(c);
         Model m = model(c);
         File[] fs = dir(c, m).listFiles();
-        if (fs != null) for (File f : fs) f.delete();
+        if (fs != null) for (File f : fs) if (f.isFile()) f.delete();
         App.prefs(c).edit().remove("local_plan_" + m.id).apply();
     }
 

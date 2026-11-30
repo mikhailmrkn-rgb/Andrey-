@@ -7,6 +7,7 @@ import android.widget.EditText;
 import android.widget.TextView;
 
 import org.json.JSONObject;
+import static org.junit.Assert.assertFalse;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
@@ -101,6 +102,35 @@ public class SmokeTest {
         assertNotNull(find(root, "on-phone AI"));
         LocalAi.Progress pr = LocalAi.progress(c);
         assertTrue(!pr.running && !LocalAi.ready(c));
+    }
+
+    @Test
+    public void finishedDownloadFromOldVersionBecomesReady() throws Exception {
+        // the state 1.1.0 left behind: the files are complete at their final place, the old plan has no fingerprints
+        android.content.Context c = RuntimeEnvironment.application;
+        LocalAi.Model m = LocalAi.model(c);
+        App.prefs(c).edit().putString("local_plan_" + m.id, new JSONObject().put("repo", "unsloth/Qwen3.5-4B-GGUF")
+                .put("model", "Qwen3.5-4B-Q4_K_M.gguf").put("model_size", 5000)
+                .put("mmproj", "mmproj-F16.gguf").put("mmproj_size", 700).toString()).apply();
+        for (String[] f : new String[][]{{"Qwen3.5-4B-Q4_K_M.gguf", "5000"}, {"mmproj-F16.gguf", "700"}}) {
+            java.io.RandomAccessFile r = new java.io.RandomAccessFile(LocalAi.file(c, m, f[0]), "rw");
+            r.setLength(Long.parseLong(f[1]));
+            r.close();
+        }
+        assertFalse(LocalAi.ready(c));
+        LocalAi.Progress pr = LocalAi.progress(c);      // sees finished files waiting for their check
+        assertEquals(100, pr.percent());
+        assertTrue(pr.checking);
+        for (int i = 0; i < 200 && !LocalAi.ready(c); i++) {
+            Thread.sleep(50);
+            ShadowLooper.idleMainLooper(10, TimeUnit.MILLISECONDS);
+        }
+        assertTrue("finished on its own", LocalAi.ready(c));
+        assertTrue(LocalAi.canSee(c));
+        pr = LocalAi.progress(c);
+        assertTrue(pr.ready);
+        assertFalse(pr.running);
+        LocalAi.delete(c);
     }
 
     @Test
