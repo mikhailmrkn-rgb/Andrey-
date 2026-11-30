@@ -240,7 +240,10 @@ final class LocalAi {
 
     /** Start (or carry on with) the one-time download. */
     static void download(final Context c, final Runnable onError) {
-        App.prefs(c).edit().remove("local_error").apply();
+        // the user asked: start fresh counts of automatic retries
+        android.content.SharedPreferences.Editor e = App.prefs(c).edit().remove("local_error");
+        for (String k : App.prefs(c).p.getAll().keySet()) if (k.startsWith("attempts_")) e.remove(k);
+        e.apply();
         reconcileAsync(c, true, onError);
     }
 
@@ -281,13 +284,23 @@ final class LocalAi {
         List<Downloads.Want> ws = wants(c, m, plan);
         Downloads.Plan p = Downloads.decide(ws, jobs(c), wantDownload);
         DownloadManager dm = c.getSystemService(DownloadManager.class);
-        // 1. finished files: fingerprint them and move them into place
+        // 1. finished files: check them and move them into place
+        boolean retry = false;
         for (String[] chk : p.check) {
             long id = Long.parseLong(chk[0]);
             File from = new File(chk[1]), to = new File(chk[2]);
             String key = chk[3].equals(plan.optString("model")) ? "model" : "mmproj";
             String want = plan.optString(key + "_sha", "");
-            boolean good = want.isEmpty() || want.equalsIgnoreCase(sha256(from));
+            boolean good;
+            if (Downloads.SIZE.equals(chk[4])) {
+                good = true; // Android's downloader finished it and the size is exact
+            } else if (!want.isEmpty()) {
+                good = want.equalsIgnoreCase(sha256(from));
+            } else if (id >= 0) {
+                good = true; // every byte arrived and there's no fingerprint to compare with
+            } else {
+                continue; // a file from an older version and no fingerprint yet: leave it, try again later
+            }
             if (good) {
                 if (!from.getAbsolutePath().equals(to.getAbsolutePath())) {
                     if (to.exists()) to.delete();
@@ -300,12 +313,21 @@ final class LocalAi {
                     else dm.remove(id); // its file has moved, so nothing is deleted
                 }
             } else {
-                // damaged: throw it away and fetch it again
+                // damaged: throw it away and fetch it again, but only a couple of times by itself
                 if (id >= 0) dm.remove(id);
                 from.delete();
-                App.prefs(c).edit().putString("local_error", c.getString(R.string.local_damaged)).apply();
-                if (!wantDownload) reconcileAsync(c, true, null);
+                int tries = App.prefs(c).p.getInt("attempts_" + chk[3], 0);
+                if (tries < 2) {
+                    App.prefs(c).edit().putString("local_error", c.getString(R.string.local_damaged)).apply();
+                    retry = true;
+                } else {
+                    App.prefs(c).edit().putString("local_error", c.getString(R.string.local_keeps_failing)).apply();
+                }
             }
+        }
+        if (retry && !wantDownload) {
+            reconcile(c, true);
+            return;
         }
         // 2. tidy up duplicates and leftovers
         for (long id : p.remove) dm.remove(id);
@@ -336,7 +358,8 @@ final class LocalAi {
                 }
             }
             long id = dm.enqueue(r);
-            App.prefs(c).edit().putString("job_" + id, canon(dest)).apply();
+            App.prefs(c).edit().putString("job_" + id, canon(dest))
+                    .putInt("attempts_" + w.name, App.prefs(c).p.getInt("attempts_" + w.name, 0) + 1).apply();
         }
         if (Downloads.decide(wants(c, m, plan), jobs(c), false).ready) App.prefs(c).edit().remove("local_error").apply();
     }

@@ -104,22 +104,27 @@ public class SmokeTest {
         assertTrue(!pr.running && !LocalAi.ready(c));
     }
 
+    private static String zerosSha(int n) throws Exception {
+        StringBuilder b = new StringBuilder();
+        for (byte x : java.security.MessageDigest.getInstance("SHA-256").digest(new byte[n])) b.append(String.format("%02x", x));
+        return b.toString();
+    }
+
     @Test
     public void finishedDownloadFromOldVersionBecomesReady() throws Exception {
         // the state 1.1.0 left behind: the files are complete at their final place, the old plan has no fingerprints
         android.content.Context c = RuntimeEnvironment.application;
         LocalAi.Model m = LocalAi.model(c);
         App.prefs(c).edit().putString("local_plan_" + m.id, new JSONObject().put("repo", "unsloth/Qwen3.5-4B-GGUF")
-                .put("model", "Qwen3.5-4B-Q4_K_M.gguf").put("model_size", 5000)
-                .put("mmproj", "mmproj-F16.gguf").put("mmproj_size", 700).toString()).apply();
+                .put("model", "Qwen3.5-4B-Q4_K_M.gguf").put("model_size", 5000).put("model_sha", zerosSha(5000))
+                .put("mmproj", "mmproj-F16.gguf").put("mmproj_size", 700).put("mmproj_sha", zerosSha(700)).toString()).apply();
         for (String[] f : new String[][]{{"Qwen3.5-4B-Q4_K_M.gguf", "5000"}, {"mmproj-F16.gguf", "700"}}) {
             java.io.RandomAccessFile r = new java.io.RandomAccessFile(LocalAi.file(c, m, f[0]), "rw");
             r.setLength(Long.parseLong(f[1]));
             r.close();
         }
         assertFalse(LocalAi.ready(c));
-        LocalAi.Progress pr = LocalAi.progress(c);      // sees finished files waiting for their check
-        assertEquals(100, pr.percent());
+        LocalAi.Progress pr = LocalAi.progress(c);      // full-length files without a job: check before trusting
         assertTrue(pr.checking);
         for (int i = 0; i < 200 && !LocalAi.ready(c); i++) {
             Thread.sleep(50);
@@ -130,6 +135,27 @@ public class SmokeTest {
         pr = LocalAi.progress(c);
         assertTrue(pr.ready);
         assertFalse(pr.running);
+        LocalAi.delete(c);
+    }
+
+    @Test
+    public void halfFileFromOldVersionIsNotTrusted() throws Exception {
+        // a full-length file whose fingerprint doesn't match (half downloaded, space reserved): not ready, and
+        // it's thrown away and fetched again at most a couple of times
+        android.content.Context c = RuntimeEnvironment.application;
+        LocalAi.Model m = LocalAi.model(c);
+        App.prefs(c).edit().putString("local_plan_" + m.id, new JSONObject().put("repo", "unsloth/Qwen3.5-4B-GGUF")
+                .put("model", "Qwen3.5-4B-Q4_K_M.gguf").put("model_size", 5000).put("model_sha", zerosSha(4999)).toString()).apply();
+        java.io.RandomAccessFile r = new java.io.RandomAccessFile(LocalAi.file(c, m, "Qwen3.5-4B-Q4_K_M.gguf"), "rw");
+        r.setLength(5000);
+        r.close();
+        LocalAi.progress(c);
+        for (int i = 0; i < 60; i++) {
+            Thread.sleep(50);
+            ShadowLooper.idleMainLooper(10, TimeUnit.MILLISECONDS);
+        }
+        assertFalse(LocalAi.ready(c));
+        assertFalse("the bad file is gone", LocalAi.file(c, m, "Qwen3.5-4B-Q4_K_M.gguf").exists());
         LocalAi.delete(c);
     }
 

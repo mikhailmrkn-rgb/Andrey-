@@ -50,7 +50,7 @@ public final class Downloads {
         public final List<Long> remove = new ArrayList<>();
         /** Jobs to remove while keeping the file at their path (it's a finished file we use). */
         public final List<Long> forget = new ArrayList<>();
-        /** {jobId or -1, fromPath, toPath, wantName}: a complete file to fingerprint and move into place. */
+        /** {jobId or -1, fromPath, toPath, wantName, SIZE or SHA}: a finished file to check and move into place. */
         public final List<String[]> check = new ArrayList<>();
         /** Files that need a (new) download. */
         public final List<Want> enqueue = new ArrayList<>();
@@ -88,6 +88,9 @@ public final class Downloads {
     /**
      * @param wantDownload true when the user asked to download (start what's missing);
      *                     false when only checking progress.
+     *
+     * Note: Android's downloader reserves the whole file on disk as soon as a download starts, so a
+     * file's length says nothing about how much has arrived. Only the job's status and byte count do.
      */
     public static Plan decide(List<Want> wants, List<Job> jobs, boolean wantDownload) {
         Plan plan = new Plan();
@@ -106,27 +109,27 @@ public final class Downloads {
             }
             allOk = false;
 
-            // a job (or the plain file) that has everything already: check it and move it into place
+            // finished downloads: the downloader says so (size check is enough), or it has every byte
+            // but hasn't said so yet (then the fingerprint decides)
             Job complete = null;
+            String mode = SIZE;
             for (Job j : mine) {
-                if (j.fileLength == w.size && w.size > 0 && (complete == null || j.status == SUCCESSFUL)) complete = j;
+                if (j.status == SUCCESSFUL && (w.size <= 0 || j.fileLength == w.size)) {
+                    complete = j;
+                    mode = SIZE;
+                    break;
+                }
+                boolean live = j.status == PENDING || j.status == RUNNING || j.status == PAUSED;
+                if (live && w.size > 0 && j.bytes >= w.size && j.fileLength == w.size && complete == null) {
+                    complete = j;
+                    mode = SHA;
+                }
             }
             if (complete != null) {
-                plan.check.add(new String[]{String.valueOf(complete.id), complete.path, w.finalPath, w.name});
+                plan.check.add(new String[]{String.valueOf(complete.id), complete.path, w.finalPath, w.name, mode});
                 plan.done += w.size;
                 for (Job j : mine) if (j != complete) (w.finalPath.equals(j.path) ? plan.forget : plan.remove).add(j.id);
                 continue;
-            }
-            if (mine.isEmpty()) {
-                for (String p : new String[]{w.finalPath, w.dlPath}) {
-                    if (p != null && new File(p).length() == w.size && w.size > 0 && new File(p).exists()) {
-                        plan.check.add(new String[]{"-1", p, w.finalPath, w.name});
-                        plan.done += w.size;
-                        complete = new Job(-1, SUCCESSFUL, p, w.size, w.size);
-                        break;
-                    }
-                }
-                if (complete != null) continue;
             }
 
             // still downloading: keep the job with the most bytes, drop duplicates
@@ -139,7 +142,13 @@ public final class Downloads {
             if (keep != null) {
                 plan.active = true;
                 if (keep.status == PAUSED) plan.paused = true;
-                plan.done += Math.max(0, Math.min(w.size, Math.max(keep.bytes, keep.fileLength)));
+                plan.done += Math.max(0, Math.min(w.size, keep.bytes));
+                continue;
+            }
+
+            // a file with no download job: only its fingerprint can tell a finished file from a half one
+            if (mine.isEmpty() && w.finalPath != null && w.size > 0 && new File(w.finalPath).length() == w.size) {
+                plan.check.add(new String[]{"-1", w.finalPath, w.finalPath, w.name, SHA});
                 continue;
             }
 
@@ -171,4 +180,7 @@ public final class Downloads {
         }
         return plan;
     }
+
+    /** How a finished file is checked: its size (the downloader confirmed it) or its SHA-256 fingerprint. */
+    public static final String SIZE = "size", SHA = "sha";
 }

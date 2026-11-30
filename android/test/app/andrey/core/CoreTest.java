@@ -73,53 +73,70 @@ public class CoreTest {
     }
 
     @Test
-    public void stuckAtHundredPercentFinishes() throws Exception {
-        // what happened on the phone: the model arrived in full at its final path, its job still says
-        // "running", and a duplicate job is half way through "model-1.gguf"
-        java.io.File done = tmpFile("stuck", "model.gguf", 1000);
-        java.io.File dup = tmpFile("stuck", "model-1.gguf", 100);
-        java.io.File proj = tmpFile("stuck", "mmproj.gguf", 300);
-        String dir = done.getParent();
-        List<Downloads.Want> wants = Arrays.asList(
-                new Downloads.Want("model.gguf", 1000, done.getPath(), dir + "/dl/model.gguf", false),
-                new Downloads.Want("mmproj.gguf", 300, proj.getPath(), dir + "/dl/mmproj.gguf", true));
-        List<Downloads.Job> jobs = Arrays.asList(
-                new Downloads.Job(1, Downloads.RUNNING, done.getPath(), 1000, 1000),
-                new Downloads.Job(2, Downloads.RUNNING, dup.getPath(), 100, 100),
-                new Downloads.Job(3, Downloads.SUCCESSFUL, proj.getPath(), 300, 300));
-        Downloads.Plan p = Downloads.decide(wants, jobs, false);
-        assertEquals(100, p.percent());
-        assertEquals(p.total, p.done);              // never more than 100%
-        assertFalse("not 'still downloading'", p.active);
-        assertEquals(1, p.check.size());           // the finished model gets fingerprinted
-        assertEquals(done.getPath(), p.check.get(0)[1]);
-        assertTrue(p.remove.contains(2L));         // the duplicate goes
-        assertTrue(p.forget.contains(3L));         // finished projector kept, its job forgotten
-        assertFalse(p.remove.contains(3L));
-        assertTrue(p.enqueue.isEmpty());           // nothing downloaded twice
-        // once the model is checked, everything is ready
-        wants.get(0).finalOk = true;
-        Downloads.Plan p2 = Downloads.decide(wants, jobs, false);
-        assertTrue(p2.ready);
-        assertTrue(p2.forget.contains(1L));
+    public void reservedSpaceIsNotAFinishedFile() throws Exception {
+        // Android reserves the whole file when a download starts: full length on disk, 30% actually here.
+        // This must stay "downloading 30%" and must never be checked, deleted or restarted.
+        java.io.File f = tmpFile("reserved", "model.gguf", 1000);
+        String dir = f.getParent();
+        Downloads.Want w = new Downloads.Want("model.gguf", 1000, dir + "/final/model.gguf", f.getPath(), false);
+        Downloads.Plan p = Downloads.decide(Arrays.asList(w), Arrays.asList(new Downloads.Job(1, Downloads.RUNNING, f.getPath(), 300, 1000)), true);
+        assertTrue(p.active);
+        assertEquals(30, p.percent());
+        assertTrue(p.check.isEmpty());
+        assertTrue(p.remove.isEmpty());
+        assertTrue(p.enqueue.isEmpty());
+        // paused waiting for Wi-Fi: same
+        p = Downloads.decide(Arrays.asList(w), Arrays.asList(new Downloads.Job(1, Downloads.PAUSED, f.getPath(), 300, 1000)), false);
+        assertTrue(p.paused);
+        assertTrue(p.check.isEmpty());
     }
 
     @Test
-    public void downloadProgressAndRestarts() throws Exception {
-        java.io.File f = tmpFile("prog", "dl-model.gguf", 400);
+    public void finishedDownloadsAreCheckedTheRightWay() throws Exception {
+        java.io.File f = tmpFile("finished", "model.gguf", 1000);
         String dir = f.getParent();
-        Downloads.Want w = new Downloads.Want("model.gguf", 1000, dir + "/model.gguf", f.getPath(), false);
-        // half way
-        Downloads.Plan p = Downloads.decide(Arrays.asList(w), Arrays.asList(new Downloads.Job(5, Downloads.RUNNING, f.getPath(), 400, 400)), true);
-        assertTrue(p.active);
-        assertEquals(40, p.percent());
-        assertTrue("never a second download of a running file", p.enqueue.isEmpty());
-        // two jobs for the same file: keep the one further along
-        p = Downloads.decide(Arrays.asList(w), Arrays.asList(new Downloads.Job(5, Downloads.RUNNING, f.getPath(), 400, 400),
-                new Downloads.Job(6, Downloads.PENDING, f.getPath(), 0, 400)), true);
+        Downloads.Want w = new Downloads.Want("model.gguf", 1000, dir + "/final-model.gguf", f.getPath(), false);
+        // the downloader says it's done: a size check is enough
+        Downloads.Plan p = Downloads.decide(Arrays.asList(w), Arrays.asList(new Downloads.Job(1, Downloads.SUCCESSFUL, f.getPath(), 1000, 1000)), false);
+        assertEquals(1, p.check.size());
+        assertEquals(Downloads.SIZE, p.check.get(0)[4]);
+        assertEquals(dir + "/final-model.gguf", p.check.get(0)[2]);
+        // every byte is here but the job still says "running": the fingerprint decides
+        p = Downloads.decide(Arrays.asList(w), Arrays.asList(new Downloads.Job(1, Downloads.RUNNING, f.getPath(), 1000, 1000)), false);
+        assertEquals(Downloads.SHA, p.check.get(0)[4]);
+        assertEquals(100, p.percent());
+        // a duplicate next to a finished job goes
+        java.io.File dup = tmpFile("finished", "model-1.gguf", 1000);
+        p = Downloads.decide(Arrays.asList(w), Arrays.asList(new Downloads.Job(1, Downloads.SUCCESSFUL, f.getPath(), 1000, 1000),
+                new Downloads.Job(2, Downloads.RUNNING, dup.getPath(), 200, 1000)), false);
+        assertTrue(p.remove.contains(2L));
+        assertTrue(p.enqueue.isEmpty());
+        // a full-size file with no job (left by an older version): only its fingerprint can tell
+        java.io.File old = tmpFile("finished", "old.gguf", 500);
+        Downloads.Want w2 = new Downloads.Want("old.gguf", 500, old.getPath(), dir + "/dl/old.gguf", false);
+        p = Downloads.decide(Arrays.asList(w2), new ArrayList<Downloads.Job>(), false);
+        assertEquals(Downloads.SHA, p.check.get(0)[4]);
+        // once checked, it's ready and leftover jobs are forgotten without deleting the file
+        w2.finalOk = true;
+        p = Downloads.decide(Arrays.asList(w2), Arrays.asList(new Downloads.Job(9, Downloads.RUNNING, old.getPath(), 500, 500)), false);
+        assertTrue(p.ready);
+        assertTrue(p.forget.contains(9L));
+        assertTrue(p.remove.isEmpty());
+    }
+
+    @Test
+    public void duplicatesFailuresAndRestarts() throws Exception {
+        java.io.File f = tmpFile("dups", "model.gguf", 1000);
+        String dir = f.getParent();
+        Downloads.Want w = new Downloads.Want("model.gguf", 1000, dir + "/final.gguf", f.getPath(), false);
+        // two live jobs for one file: keep the one further along, never start a third
+        Downloads.Plan p = Downloads.decide(Arrays.asList(w), Arrays.asList(new Downloads.Job(5, Downloads.RUNNING, f.getPath(), 400, 1000),
+                new Downloads.Job(6, Downloads.PENDING, f.getPath(), 0, 1000)), true);
         assertEquals(Arrays.asList(6L), p.remove);
+        assertTrue(p.enqueue.isEmpty());
+        assertEquals(40, p.percent());
         // failed: report it; start again only when asked
-        Downloads.Job failed = new Downloads.Job(7, Downloads.FAILED, f.getPath(), 400, 400);
+        Downloads.Job failed = new Downloads.Job(7, Downloads.FAILED, f.getPath(), 400, 1000);
         failed.reason = 404;
         p = Downloads.decide(Arrays.asList(w), Arrays.asList(failed), false);
         assertTrue(p.failed);
@@ -127,13 +144,6 @@ public class CoreTest {
         p = Downloads.decide(Arrays.asList(w), Arrays.asList(failed), true);
         assertEquals(1, p.enqueue.size());
         assertTrue(p.remove.contains(7L));
-        // finished download in the dl folder: check it and move it into place
-        java.io.File whole = tmpFile("prog", "whole.gguf", 1000);
-        Downloads.Want w2 = new Downloads.Want("whole.gguf", 1000, dir + "/final-whole.gguf", whole.getPath(), false);
-        p = Downloads.decide(Arrays.asList(w2), Arrays.asList(new Downloads.Job(8, Downloads.SUCCESSFUL, whole.getPath(), 1000, 1000)), false);
-        assertEquals(1, p.check.size());
-        assertEquals(dir + "/final-whole.gguf", p.check.get(0)[2]);
-        assertEquals(100, p.percent());
     }
 
     // ------------------------------------------------------------------ physics

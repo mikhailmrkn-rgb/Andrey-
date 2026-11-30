@@ -122,4 +122,5 @@
     <string name="local_checking">Проверяю загрузку…</string>
     <string name="local_checking_pct">Проверяю загрузку… %1$d%%</string>
     <string name="local_damaged">Файл скачался с ошибкой, скачиваю заново.</string>
+    <string name="local_keeps_failing">Файл снова скачался с ошибкой. Проверьте интернет и нажмите «Повторить».</string>
 </resources>

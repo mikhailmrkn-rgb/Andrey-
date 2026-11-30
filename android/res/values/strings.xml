@@ -122,4 +122,5 @@
     <string name="local_checking">Checking the download…</string>
     <string name="local_checking_pct">Checking the download… %1$d%%</string>
     <string name="local_damaged">The download was damaged, so it’s downloading again.</string>
+    <string name="local_keeps_failing">The download keeps arriving damaged. Check your connection and tap Try again.</string>
 </resources>
