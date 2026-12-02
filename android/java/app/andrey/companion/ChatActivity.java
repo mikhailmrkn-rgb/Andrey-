@@ -267,6 +267,7 @@ public final class ChatActivity extends Activity implements ChatSession.Listener
                 : p.provider().equals("phone") ? getString(R.string.on_this_phone, LocalAi.model(this).name)
                 : Prefs.MODEL_NAMES[Math.max(0, java.util.Arrays.asList(Prefs.MODELS).indexOf(p.model()))]);
         render();
+        session.prewarmPhone(); // the phone's AI wakes up and reads its instructions while you type
         if (OverlayService.instance != null) OverlayService.instance.wakeUp();
         panel.post(new Runnable() {
             public void run() {
@@ -352,6 +353,8 @@ public final class ChatActivity extends Activity implements ChatSession.Listener
         LinearLayout box = (LinearLayout) v;
         box.removeAllViews();
         for (String s : m.steps) box.addView(Ui.label(this, s, 12, Ui.sub(this), false));
+        String status = m.status;
+        if (status != null && m.streaming) box.addView(Ui.label(this, status, 12, Ui.sub(this), false));
         for (String a : m.attachments) box.addView(Ui.label(this, a, 13, Ui.sub(this), false));
         String text = m.text.toString();
         if (!text.isEmpty()) {

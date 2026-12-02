@@ -38,6 +38,7 @@ final class ChatSession implements Tools.Listener {
         final List<String[]> files = new CopyOnWriteArrayList<>(); // {name, uri}
         final List<String> attachments = new CopyOnWriteArrayList<>();
         boolean streaming, error, thinking;
+        volatile String status; // a line that changes in place, e.g. "getting ready: 40%"
 
         Msg(String role) {
             this.role = role;
@@ -56,6 +57,7 @@ final class ChatSession implements Tools.Listener {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private JSONArray claude = new JSONArray();   // Claude Messages API history
     private JSONArray openai = new JSONArray();   // chat-completions history
+    private boolean openaiHasPictures;              // that history holds pictures (the phone AI must load its picture part)
     private String historyProvider;
     private boolean serverToolsOff;
     volatile boolean busy;
@@ -87,6 +89,7 @@ final class ChatSession implements Tools.Listener {
         msgs.clear();
         claude = new JSONArray();
         openai = new JSONArray();
+        openaiHasPictures = false;
         tools.files.clear();
         changed();
     }
@@ -129,6 +132,7 @@ final class ChatSession implements Tools.Listener {
                     if (historyProvider != null && !historyProvider.equals(provider)) {
                         claude = new JSONArray();
                         openai = new JSONArray();
+                        openaiHasPictures = false;
                     }
                     historyProvider = provider;
                     for (Attachment at : atts) tools.addAttachment(at);
@@ -185,7 +189,12 @@ final class ChatSession implements Tools.Listener {
         if (e instanceof SocketTimeoutException) return App.say("⚠️ The answer took too long.", "⚠️ Ответ шёл слишком долго.");
         if (e instanceof java.net.ConnectException) return App.say("⚠️ Couldn't reach the server. Is it running and on the same Wi-Fi?", "⚠️ Сервер недоступен. Он запущен и в той же сети Wi-Fi?");
         if (e instanceof CancelledException) return App.say("(stopped)", "(остановлено)");
-        return "⚠️ " + e.getMessage();
+        String m = e.getMessage();
+        if (m == null || m.trim().isEmpty() || m.trim().equals("null")) {
+            return App.say("⚠️ Something went wrong (" + e.getClass().getSimpleName() + "). Please try again.",
+                    "⚠️ Что-то пошло не так (" + e.getClass().getSimpleName() + "). Попробуйте ещё раз.");
+        }
+        return "⚠️ " + m;
     }
 
     static final class ApiError extends IOException {
@@ -422,12 +431,18 @@ final class ChatSession implements Tools.Listener {
         String modelName;
         if (phone) {
             // Qwen3.5 on this phone: start the bundled llama.cpp server if it's asleep
+            boolean pictures = openaiHasPictures;
+            for (Attachment a : atts) if (a.kind == Attachment.Kind.IMAGE || a.kind == Attachment.Kind.PDF) pictures = true;
+            if (LocalAi.warming()) {
+                out.steps.add("🧠 " + ctx.getString(R.string.local_waking, LocalAi.model(ctx).name));
+                changed();
+            }
             LocalAi.ensureRunning(ctx, new LocalAi.Status() {
                 public void step(String s) {
-                    out.steps.add(s);
+                    if (!out.steps.contains(s)) out.steps.add(s);
                     changed();
                 }
-            });
+            }, pictures);
             base = LocalAi.BASE;
             canSee = LocalAi.canSee(ctx);
             modelName = LocalAi.model(ctx).id;
@@ -450,9 +465,11 @@ final class ChatSession implements Tools.Listener {
             }
             switch (a.kind) {
                 case IMAGE:
+                    openaiHasPictures = true;
                     parts.put(new JSONObject().put("type", "image_url").put("image_url", new JSONObject().put("url", "data:image/jpeg;base64," + a.jpegBase64)));
                     break;
                 case PDF:
+                    openaiHasPictures = true;
                     for (String p : a.pdfPages)
                         parts.put(new JSONObject().put("type", "image_url").put("image_url", new JSONObject().put("url", "data:image/jpeg;base64," + p)));
                     docText.append("(Attached PDF \"").append(a.name).append("\": its pages are the pictures above.)\n");
@@ -475,6 +492,7 @@ final class ChatSession implements Tools.Listener {
                     if (!started[0] && out.text.length() > 0 && !out.text.toString().endsWith("\n")) out.text.append("\n\n");
                     started[0] = true;
                     out.thinking = false;
+                    out.status = null;
                     out.text.append(d);
                     changed();
                 }
@@ -482,32 +500,60 @@ final class ChatSession implements Tools.Listener {
                 public void onThinking() {
                     if (!out.thinking) { out.thinking = true; changed(); }
                 }
-            });
-            if (phone) LocalAi.touch();
-            JSONObject body = new JSONObject().put("model", modelName)
-                    .put("stream", true).put("messages", openai).put("tools", Tools.openAiDefinitions()).put("max_tokens", phone ? 3072 : 8192);
-            HttpURLConnection c = (HttpURLConnection) new URL(base + "/v1/chat/completions").openConnection();
-            c.setRequestMethod("POST");
-            c.setDoOutput(true);
-            c.setConnectTimeout(10000);
-            c.setReadTimeout(300000);
-            c.setRequestProperty("content-type", "application/json");
-            byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
-            c.setFixedLengthStreamingMode(bytes.length);
-            try (OutputStream o = c.getOutputStream()) {
-                o.write(bytes);
-            }
-            int code = c.getResponseCode();
-            if (code >= 400) throw new ApiError(code, "", "Server said " + code + ": " + readAll(c.getErrorStream()));
-            readSse(c.getInputStream(), new SseHandler() {
-                public void data(String d) throws JSONException {
-                    s.onEvent(d);
+
+                public void onProgress(long done, long total) {
+                    // the phone reads the question before it can answer: show how far it's got
+                    if (total < 64) return;
+                    out.status = done >= total ? null : App.say("⏳ Getting ready to answer: ", "⏳ Готовлю ответ: ") + (done * 100 / total) + "%";
+                    changed();
                 }
             });
+            JSONObject body = new JSONObject().put("model", modelName)
+                    .put("stream", true).put("messages", openai).put("tools", Tools.openAiDefinitions()).put("max_tokens", phone ? 3072 : 8192);
+            if (phone) body.put("return_progress", true);
+            if (phone) LocalAi.begin();
+            try {
+                HttpURLConnection c = (HttpURLConnection) new URL(base + "/v1/chat/completions").openConnection();
+                c.setRequestMethod("POST");
+                c.setDoOutput(true);
+                c.setConnectTimeout(10000);
+                c.setReadTimeout(300000);
+                c.setRequestProperty("content-type", "application/json");
+                byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
+                c.setFixedLengthStreamingMode(bytes.length);
+                try (OutputStream o = c.getOutputStream()) {
+                    o.write(bytes);
+                }
+                int code = c.getResponseCode();
+                if (code >= 400) throw new ApiError(code, "", "Server said " + code + ": " + readAll(c.getErrorStream()));
+                final boolean onPhone = phone;
+                readSse(c.getInputStream(), new SseHandler() {
+                    public void data(String d) throws JSONException {
+                        if (onPhone) LocalAi.touch();
+                        s.onEvent(d);
+                    }
+                });
+            } catch (IOException e) {
+                if (!phone || e instanceof CancelledException || e instanceof ApiError) throw e;
+                // the phone's AI went away in the middle of an answer
+                if (LocalAi.died()) throw new IOException(ctx.getString(R.string.local_died));
+                if (e instanceof SocketTimeoutException) throw e;
+                throw new IOException(ctx.getString(R.string.local_lost), e);
+            } finally {
+                if (phone) LocalAi.end();
+                out.status = null;
+            }
             if (s.error != null) throw new IOException(s.error);
             openai.put(s.message());
             List<JSONObject> calls = s.toolCalls();
-            if (calls.isEmpty()) return;
+            if (calls.isEmpty()) {
+                if (out.text.length() == 0 && out.files.isEmpty()) {
+                    // nothing came back (e.g. the answer ran out of room): say so rather than leave a blank
+                    out.text.append(App.say("(I couldn't come up with an answer this time. Please ask again, maybe in other words.)",
+                            "(На этот раз ответ не получился. Спросите ещё раз, можно другими словами.)"));
+                }
+                return;
+            }
             for (JSONObject call : calls) {
                 JSONObject f = call.getJSONObject("function");
                 String result;
@@ -524,6 +570,19 @@ final class ChatSession implements Tools.Listener {
             }
             out.thinking = true;
             changed();
+        }
+    }
+
+    /** The chat screen opened with the phone's AI chosen: wake it and let it read its instructions ahead of time. */
+    void prewarmPhone() {
+        try {
+            if (!App.prefs(ctx).provider().equals("phone") || busy) return;
+            JSONObject body = new JSONObject()
+                    .put("messages", new JSONArray().put(new JSONObject().put("role", "system").put("content", systemPrompt()))
+                            .put(new JSONObject().put("role", "user").put("content", "x")))
+                    .put("tools", Tools.openAiDefinitions());
+            LocalAi.prewarm(ctx, body);
+        } catch (JSONException ignored) {
         }
     }
 

@@ -104,6 +104,32 @@ public class SmokeTest {
         assertTrue(!pr.running && !LocalAi.ready(c));
     }
 
+    @Test
+    public void phoneAiAnswersWithoutLongThinking() throws Exception {
+        android.content.Context c = RuntimeEnvironment.application;
+        String key = "local_plan_" + LocalAi.model(c).id;
+        App.prefs(c).edit().putString(key, new JSONObject().put("model", "Qwen3.5-4B-Q4_K_M.gguf").put("mmproj", "mmproj-F16.gguf").toString()).apply();
+        // 1.1.2 used --reasoning-budget 0, which this llama-server ignores when the template opens the thinking
+        // block itself: Qwen3.5 then "thought" for thousands of words before answering
+        List<String> cmd = LocalAi.command(RuntimeEnvironment.application, false);
+        int i = cmd.indexOf("--reasoning");
+        assertTrue(i > 0 && cmd.get(i + 1).equals("off"));
+        assertFalse(cmd.contains("--reasoning-budget"));
+        // the picture part (lots of memory) only loads when the chat has pictures
+        assertFalse(cmd.contains("--mmproj"));
+        assertTrue(LocalAi.command(RuntimeEnvironment.application, true).contains("--mmproj"));
+        App.prefs(c).edit().remove(key).apply();
+    }
+
+    @Test
+    public void errorsNeverShowNull() {
+        // a dropped connection often has no message at all; the chat used to show "null"
+        String s = ChatSession.friendly(new java.io.EOFException());
+        assertFalse(s, s.contains("null"));
+        assertTrue(s, s.contains("EOFException"));
+        assertEquals("⚠️ Server said 400", ChatSession.friendly(new java.io.IOException("Server said 400")));
+    }
+
     private static String zerosSha(int n) throws Exception {
         StringBuilder b = new StringBuilder();
         for (byte x : java.security.MessageDigest.getInstance("SHA-256").digest(new byte[n])) b.append(String.format("%02x", x));

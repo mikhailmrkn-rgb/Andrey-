@@ -459,6 +459,7 @@ final class LocalAi {
 
     // ================================================================ the server process
     private static Process proc;
+    private static boolean procVision;
     private static volatile long lastUse;
     private static boolean idleCheckScheduled;
 
@@ -489,34 +490,48 @@ final class LocalAi {
         return binary(c).exists();
     }
 
-    static synchronized void ensureRunning(Context c, Status status) throws IOException {
-        lastUse = System.currentTimeMillis();
-        scheduleIdleCheck();
-        if (proc != null && alive(proc) && health() == 200) return;
-        if (!supported(c)) throw new IOException(c.getString(R.string.local_unsupported));
-        if (!ready(c)) throw new IOException(c.getString(R.string.local_not_ready));
+    /** The command line that starts the server: thinking off (it made answers take many minutes), pictures only when needed. */
+    static List<String> command(Context c, boolean vision) {
         Model m = model(c);
         JSONObject plan = plan(c, m);
-        stop();
-        status.step("🧠 " + c.getString(R.string.local_waking, m.name));
+        if (plan == null) plan = new JSONObject();
         int cores = Runtime.getRuntime().availableProcessors();
         int threads = Math.max(2, Math.min(4, cores / 2));
         List<String> cmd = new ArrayList<>();
         cmd.add(binary(c).getAbsolutePath());
         cmd.add("-m");
         cmd.add(file(c, m, plan.optString("model")).getAbsolutePath());
-        if (canSee(c)) {
+        if (vision) {
             cmd.add("--mmproj");
             cmd.add(file(c, m, plan.optString("mmproj")).getAbsolutePath());
         }
         String[] rest = {"--host", "127.0.0.1", "--port", String.valueOf(PORT), "--ctx-size", "8192", "--threads", String.valueOf(threads),
-                "--jinja", "--reasoning-budget", "0", "--parallel", "1", "--no-webui", "--alias", m.id};
+                "--jinja", "--reasoning", "off", "--parallel", "1", "--no-webui", "--alias", m.id};
         for (String s : rest) cmd.add(s);
+        return cmd;
+    }
+
+    /**
+     * Start the server if it's asleep. {@code vision}: the chat has pictures, so load the picture part too
+     * (it takes a lot of memory, so it's only loaded when needed).
+     */
+    static synchronized void ensureRunning(Context c, Status status, boolean vision) throws IOException {
+        lastUse = System.currentTimeMillis();
+        scheduleIdleCheck();
+        vision = vision && canSee(c);
+        if (proc != null && alive(proc) && (procVision || !vision) && health() == 200) return;
+        if (!supported(c)) throw new IOException(c.getString(R.string.local_unsupported));
+        if (!ready(c)) throw new IOException(c.getString(R.string.local_not_ready));
+        Model m = model(c);
+        stop();
+        if (status != null) status.step("🧠 " + c.getString(R.string.local_waking, m.name));
         File log = new File(c.getCacheDir(), "llama-server.log");
-        ProcessBuilder pb = new ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(log);
+        ProcessBuilder pb = new ProcessBuilder(command(c, vision)).redirectErrorStream(true).redirectOutput(log);
         pb.environment().put("HOME", c.getFilesDir().getAbsolutePath());
         pb.environment().put("TMPDIR", c.getCacheDir().getAbsolutePath());
         proc = pb.start();
+        procVision = vision;
+        warmed = null;
         long deadline = System.currentTimeMillis() + 240_000;
         while (System.currentTimeMillis() < deadline) {
             if (!alive(proc)) throw new IOException(c.getString(R.string.local_crashed) + "\n" + tail(log, 6));
@@ -532,6 +547,84 @@ final class LocalAi {
         }
         stop();
         throw new IOException(c.getString(R.string.local_too_slow) + "\n" + tail(log, 6));
+    }
+
+    private static volatile boolean warming;
+    private static volatile String warmed; // the instructions already read by the running server
+
+    static boolean warming() {
+        return warming;
+    }
+
+    /**
+     * Wake the server and have it read the long instructions (Andrey's prompt and the tool list, ~2,500
+     * tokens) before the first message, so the first answer doesn't wait for them. The server keeps what it
+     * has read, and the real request picks up from there.
+     */
+    static void prewarm(final Context c, final JSONObject chatBody) {
+        if (warming || !supported(c) || !ready(c)) return;
+        final String key = chatBody.toString();
+        if (key.equals(warmed) && running()) return;
+        warming = true;
+        new Thread(new Runnable() {
+            public void run() {
+                begin();
+                try {
+                    ensureRunning(c, null, false);
+                    // render the prompt with the server's own template, keep only the part before the user's message
+                    JSONObject r = new JSONObject(post("/apply-template", chatBody.toString(), 60_000));
+                    String prompt = r.getString("prompt");
+                    int cut = prompt.lastIndexOf("<|im_start|>user");
+                    if (cut <= 0) return;
+                    post("/completion", new JSONObject().put("prompt", prompt.substring(0, cut)).put("n_predict", 0)
+                            .put("cache_prompt", true).toString(), 600_000);
+                    warmed = key;
+                } catch (Exception ignored) {
+                    // only a head start: the real request does all of this anyway
+                } finally {
+                    end();
+                    warming = false;
+                }
+            }
+        }, "andrey-warmup").start();
+    }
+
+    private static String post(String path, String body, int timeoutMs) throws IOException {
+        HttpURLConnection h = (HttpURLConnection) new URL(BASE + path).openConnection();
+        h.setRequestMethod("POST");
+        h.setDoOutput(true);
+        h.setConnectTimeout(5000);
+        h.setReadTimeout(timeoutMs);
+        h.setRequestProperty("content-type", "application/json");
+        byte[] b = body.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        h.setFixedLengthStreamingMode(b.length);
+        try (java.io.OutputStream o = h.getOutputStream()) {
+            o.write(b);
+        }
+        if (h.getResponseCode() >= 400) throw new IOException("HTTP " + h.getResponseCode());
+        try (java.io.InputStream in = h.getInputStream()) {
+            return new String(app.andrey.core.Office.readAll(in), java.nio.charset.StandardCharsets.UTF_8);
+        } finally {
+            h.disconnect();
+        }
+    }
+
+    private static final java.util.concurrent.atomic.AtomicInteger inFlight = new java.util.concurrent.atomic.AtomicInteger();
+
+    /** A request to the server starts / ends: the server is never put to sleep in between. */
+    static void begin() {
+        inFlight.incrementAndGet();
+        lastUse = System.currentTimeMillis();
+    }
+
+    static void end() {
+        inFlight.decrementAndGet();
+        lastUse = System.currentTimeMillis();
+    }
+
+    /** True if the server was running and has stopped by itself (Android closed it, or it crashed). */
+    static synchronized boolean died() {
+        return proc != null && !alive(proc);
     }
 
     static void touch() {
@@ -554,7 +647,7 @@ final class LocalAi {
         idleCheckScheduled = true;
         App.main.postDelayed(new Runnable() {
             public void run() {
-                if (proc != null && System.currentTimeMillis() - lastUse > IDLE_MS) stop(); // free the phone's memory
+                if (proc != null && inFlight.get() == 0 && System.currentTimeMillis() - lastUse > IDLE_MS) stop(); // free the phone's memory
                 if (proc != null) App.main.postDelayed(this, 60_000);
                 else idleCheckScheduled = false;
             }

@@ -498,4 +498,24 @@ public class CoreTest {
         assertEquals("Notepad", new JSONObject(call.getJSONObject("function").getString("arguments")).getString("name"));
         assertEquals("Opening ", s.message().getString("content"));
     }
+
+    @Test
+    public void openAiStreamPromptProgress() throws Exception {
+        final long[] last = {-1, -1};
+        final StringBuilder text = new StringBuilder();
+        OpenAiStream s = new OpenAiStream(new OpenAiStream.Listener() {
+            public void onText(String d) { text.append(d); }
+            public void onThinking() { }
+            public void onProgress(long done, long total) { last[0] = done; last[1] = total; }
+        });
+        // what llama-server sends with return_progress while it reads a long prompt (2454 tokens were cached)
+        s.onEvent("{\"choices\":[{\"finish_reason\":null,\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":null}}],\"prompt_progress\":{\"total\":3454,\"cache\":2454,\"processed\":2954,\"time_ms\":100}}");
+        assertEquals(500, last[0]);
+        assertEquals(1000, last[1]);
+        assertEquals("", text.toString());
+        s.onEvent("{\"choices\":[{\"finish_reason\":null,\"index\":0,\"delta\":{\"content\":\"Привет!\"}}]}");
+        s.onEvent("{\"choices\":[{\"finish_reason\":\"stop\",\"index\":0,\"delta\":{}}]}");
+        assertEquals("Привет!", text.toString());
+        assertEquals("Привет!", s.message().getString("content"));
+    }
 }

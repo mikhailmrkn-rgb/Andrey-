@@ -14,6 +14,9 @@ public final class OpenAiStream {
         void onText(String delta);
 
         void onThinking();
+
+        /** The server is still reading the prompt: {@code done} of {@code total} new tokens (llama-server's return_progress). */
+        void onProgress(long done, long total);
     }
 
     private final StringBuilder text = new StringBuilder();
@@ -34,6 +37,11 @@ public final class OpenAiStream {
             Object err = e.get("error");
             error = err instanceof JSONObject ? ((JSONObject) err).optString("message", err.toString()) : String.valueOf(err);
             return;
+        }
+        JSONObject pp = e.optJSONObject("prompt_progress");
+        if (pp != null && listener != null) {
+            long cache = pp.optLong("cache"), total = pp.optLong("total") - cache, done = pp.optLong("processed") - cache;
+            if (total > 0) listener.onProgress(Math.max(0, Math.min(total, done)), total);
         }
         JSONArray choices = e.optJSONArray("choices");
         if (choices == null || choices.length() == 0) return;

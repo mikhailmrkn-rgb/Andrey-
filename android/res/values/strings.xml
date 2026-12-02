@@ -116,6 +116,8 @@
     <string name="local_waking">Waking up %1$s on your phone…</string>
     <string name="local_crashed">The on-phone AI stopped while starting (maybe not enough memory: try the 2B model).</string>
     <string name="local_too_slow">The on-phone AI took too long to start.</string>
+    <string name="local_died">The on-phone AI was closed in the middle of the answer — most likely the phone ran short of memory. Close a few apps and ask again (or try the 2B model in Settings).</string>
+    <string name="local_lost">Lost touch with the on-phone AI in the middle of the answer. Please ask again.</string>
     <string name="local_card_dl">Downloading %1$s for your phone: %2$d%% (%3$s of %4$s)</string>
     <string name="local_card_none">Download %1$s so Andrey can think on your phone, even offline.</string>
     <string name="on_this_phone">%1$s on this phone</string>
